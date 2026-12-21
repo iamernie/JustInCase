@@ -818,7 +818,7 @@ export class SystemService {
     const isEnabled = (v: any) => v === true || v === 'true'
 
     const lines: string[] = [
-      'Project NOMAD Debug Info',
+      'Project JustInCase Debug Info',
       '========================',
       `App Version: ${appVersion}`,
       `Environment: ${environment}`,

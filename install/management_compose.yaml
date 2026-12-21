@@ -1,4 +1,4 @@
-# Project NOMAD management services Docker Compose configuration
+# JustInCase management services Docker Compose configuration (personal fork of Project NOMAD)
 #
 # This compose file defines the admin server, database, and other supporting services required to run Project NOMAD
 # You can use this with `docker-compose up -d` to start all the necessary services with a single command after installation.
@@ -6,7 +6,7 @@
 # Note: we recommend leaving all of the environment variables as-is except for any "replaceme" values,
 # which must be updated for the admin server to start successfully. The default values are optimized for ease of installation and use,
 # but you can customize them as needed (e.g. changing ports, database connection details, log level, etc.)
-name: project-nomad
+name: justincase
 
 # Cap every container's log at 3 x 10 MB. Docker's default json-file log never rotates, and on a
 # small root disk an unbounded log can fill / and take MySQL down with it (#1412).
@@ -20,7 +20,7 @@ services:
   admin:
     image: ghcr.io/iamernie/justincase:main
     pull_policy: always
-    container_name: nomad_admin
+    container_name: justincase_admin
     logging: *default-logging
     restart: unless-stopped
     extra_hosts:
@@ -41,6 +41,7 @@ services:
       #      empty folder, which is the usual cause of "my content disappeared after moving it".
       - /opt/project-nomad/storage:/app/storage
       - /var/run/docker.sock:/var/run/docker.sock # Allows the admin service to communicate with the Host's Docker daemon
+      - justincase-update-shared:/app/update-shared # Shared volume for update communication
     environment:
       - NODE_ENV=production
       # JustInCase: no-AI build. Keeps the AI Assistant (Ollama/Qdrant) out of the catalog, setup wizard and benchmark.
@@ -84,7 +85,7 @@ services:
   dozzle:
     # Dozzle is an optional container that allows for easily viewing container logs. We recommend including it unless you have a specific reason not to. Note that if you don't install it, the "Service Logs & Metrics" link in Settings that launches Dozzle will not work.
     image: amir20/dozzle:v10.0
-    container_name: nomad_dozzle
+    container_name: justincase_dozzle
     logging: *default-logging
     restart: unless-stopped
     ports:
@@ -96,7 +97,7 @@ services:
       - DOZZLE_ENABLE_SHELL=false  # Disabled — shell access + Docker socket = privilege escalation
   mysql:
     image: mysql:8.0
-    container_name: nomad_mysql
+    container_name: justincase_mysql
     logging: *default-logging
     restart: unless-stopped
     # JustInCase: tuned for a 4 GB Raspberry Pi 4 (smaller InnoDB buffer pool, no performance_schema overhead)
@@ -116,7 +117,7 @@ services:
       retries: 10
   redis:
     image: redis:7-alpine
-    container_name: nomad_redis
+    container_name: justincase_redis
     logging: *default-logging
     restart: unless-stopped
     volumes:
@@ -126,14 +127,24 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
-  # JustInCase: the upstream "updater" sidecar is intentionally removed (it rewrites tags against the
-  # upstream image path). Update with /opt/project-nomad/update_nomad.sh (pull + up) instead.
+  updater:
+    # JustInCase updater sidecar: lets the admin UI update the stack. Rebuilt from the fork
+    # (install/sidecar-updater), it watches OUR releases and images, never upstream's.
+    image: ghcr.io/iamernie/justincase-updater:main
+    pull_policy: always
+    container_name: justincase_updater
+    logging: *default-logging
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock # Allows communication with the Host's Docker daemon
+      - /opt/project-nomad:/opt/project-nomad # Writable access required so the updater can set the correct image tag in compose.yml
+      - justincase-update-shared:/shared # Shared volume for communication with the admin container
   disk-collector:
     # Disk Collector is a lightweight privileged container that collects disk usage information from the host system and shares it with the admin container so it can be displayed in the UI. 
     # It requires read-only access to the host filesystem and is designed to be as secure and limited in scope as possible while still providing the necessary functionality.
     image: ghcr.io/iamernie/justincase-disk-collector:main
     pull_policy: always
-    container_name: nomad_disk_collector
+    container_name: justincase_disk_collector
     logging: *default-logging
     restart: unless-stopped
     volumes:
@@ -141,3 +152,6 @@ services:
       # If you relocated storage (see the admin service above), set this host path to match EXACTLY,
       # or the host disk-usage figures shown in the UI will point at the wrong location.
       - /opt/project-nomad/storage:/storage
+
+volumes:
+  justincase-update-shared:

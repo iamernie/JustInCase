@@ -554,6 +554,18 @@ accept_terms() {
   esac
 }
 
+# JustInCase: the compose project was renamed from the upstream name. If containers from a
+# previous (old-named) install are still running, remove them so the renamed stack can bind
+# the same ports. Data is bind-mounted under /opt/project-nomad and is not touched.
+cleanup_legacy_project_containers() {
+  local legacy_ids
+  legacy_ids=$(sudo docker ps -aq --filter "label=com.docker.compose.project=project-nomad" 2>/dev/null || true)
+  if [[ -n "$legacy_ids" ]]; then
+    echo -e "${YELLOW}#${RESET} Removing containers from a previous old-named install (your data in ${NOMAD_DIR} is kept)...\n"
+    echo "$legacy_ids" | xargs sudo docker rm -f >/dev/null 2>&1 || true
+  fi
+}
+
 create_nomad_directory(){
   # Ensure the main installation directory exists
   if [[ ! -d "$NOMAD_DIR" ]]; then
@@ -902,17 +914,17 @@ pull_management_images() {
     # on the terminal fd, the log copy is appended straight to the log file.
     case "$mode" in
       native)
-        { sudo docker compose --progress tty -p project-nomad -f "$compose_file" pull "$svc" 2>&1 >&"$pull_term"; } |
+        { sudo docker compose --progress tty -p justincase -f "$compose_file" pull "$svc" 2>&1 >&"$pull_term"; } |
           tee -a "/dev/fd/${pull_term}" | pull_log_condense "$svc" | tee "$jic_pull_raw_file" >> "$log_dest"
         rc=${PIPESTATUS[0]} ;;
       bar)
-        sudo docker compose -p project-nomad -f "$compose_file" pull "$svc" 2>&1 |
+        sudo docker compose -p justincase -f "$compose_file" pull "$svc" 2>&1 |
           render_pull_bar "$pull_term" "$svc" | tee "$jic_pull_raw_file" >> "$log_dest"
         rc=${PIPESTATUS[0]} ;;
       *)
         pull_indicator_loop "$svc" "$jic_pull_raw_file" "$target" "$$" &
         jic_pull_indicator_pid=$!
-        sudo docker compose -p project-nomad -f "$compose_file" pull "$svc" 2>&1 | tee "$jic_pull_raw_file" | strip_ansi >> "$log_dest"
+        sudo docker compose -p justincase -f "$compose_file" pull "$svc" 2>&1 | tee "$jic_pull_raw_file" | strip_ansi >> "$log_dest"
         rc=${PIPESTATUS[0]}
         stop_pull_indicator ;;
     esac
@@ -943,7 +955,8 @@ pull_management_images() {
 start_management_containers() {
   pull_management_images "${NOMAD_DIR}/compose.yml"
   echo -e "${YELLOW}#${RESET} Starting management containers using docker compose...\\n"
-  if ! sudo docker compose -p project-nomad -f "${NOMAD_DIR}/compose.yml" up -d --quiet-pull; then
+  cleanup_legacy_project_containers
+  if ! sudo docker compose -p justincase -f "${NOMAD_DIR}/compose.yml" up -d --quiet-pull; then
     echo -e "${RED}#${RESET} Failed to start management containers. Please check the logs and try again."
     echo -e "${YELLOW}#${RESET} If the error is 'denied' or 'unauthorized' pulling ghcr.io/iamernie/justincase, make the GHCR packages public or run 'sudo docker login ghcr.io' first."
     exit 1
@@ -2172,7 +2185,7 @@ pi_prep_print_reboot_notice() {
   for r in "${pi_prep_reboot_reasons[@]}"; do
     echo -e "${YELLOW}#${RESET}   - ${r}"
   done
-  echo -e "${YELLOW}#${RESET} Reboot when convenient with: sudo reboot   (NOMAD starts again on its own)"
+  echo -e "${YELLOW}#${RESET} Reboot when convenient with: sudo reboot   (JustInCase starts again on its own)"
   echo -e "${YELLOW}#########################################################################${RESET}\\n"
 }
 

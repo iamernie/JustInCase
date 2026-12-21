@@ -37,7 +37,7 @@ WHITE_R='\033[39m'
 
 NOMAD_DIR="/opt/project-nomad"
 COMPOSE_FILE="${NOMAD_DIR}/compose.yml"
-COMPOSE_PROJECT_NAME="project-nomad"
+COMPOSE_PROJECT_NAME="justincase"
 
 ###############################################################################
 # Pre-flight Checks

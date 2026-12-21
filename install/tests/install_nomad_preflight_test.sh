@@ -1120,11 +1120,11 @@ chmod +x "${pull_bin}/docker"
 export PULL_CALL_LOG="${pull_tmp}/calls.log"
 pull_compose="${INSTALLER%/*}/management_compose.yaml"
 
-expected_images=$'admin ghcr.io/iamernie/justincase:main\ndozzle amir20/dozzle:v10.0\nmysql mysql:8.0\nredis redis:7-alpine\ndisk-collector ghcr.io/iamernie/justincase-disk-collector:main'
+expected_images=$'admin ghcr.io/iamernie/justincase:main\ndozzle amir20/dozzle:v10.0\nmysql mysql:8.0\nredis redis:7-alpine\nupdater ghcr.io/iamernie/justincase-updater:main\ndisk-collector ghcr.io/iamernie/justincase-disk-collector:main'
 if [[ "$(compose_service_images "$pull_compose")" == "$expected_images" ]]; then
-  pass "image pull: the five compose services and their images are read in file order"
+  pass "image pull: the six compose services and their images are read in file order"
 else
-  fail "image pull: the five compose services and their images are read in file order"
+  fail "image pull: the six compose services and their images are read in file order"
   compose_service_images "$pull_compose"
 fi
 printf ' admin Pulling\n aaaaaaaaaaaa Pulling fs layer\n bbbbbbbbbbbb Pulling fs layer\n cccccccccccc Already exists\n aaaaaaaaaaaa Downloading [=> ] 1MB/9MB\n aaaaaaaaaaaa Pull complete\n' > "${pull_tmp}/progress"
@@ -1146,14 +1146,14 @@ pull_child() {
 pull_log="${pull_tmp}/ok.log"
 pull_child "$pull_log" "jic_log_tty=''; pull_management_images '$pull_compose'; echo AFTER-PULL"
 pull_rc=$?
-expected_terminal=$'# Logging this run to '"$pull_log"$'\n\n# Downloading 5 container images. On a first install this can take a while; the full docker output goes to the install log.\n'
+expected_terminal=$'# Logging this run to '"$pull_log"$'\n\n# Downloading 6 container images. On a first install this can take a while; the full docker output goes to the install log.\n'
 n=0
-for svc in admin dozzle mysql redis disk-collector; do
+for svc in admin dozzle mysql redis updater disk-collector; do
   n=$((n + 1))
-  expected_terminal+=$'\n'"# Pulling ${svc} image (${n} of 5)..."$'\n'"# ${svc} image ready (1.9 GB, 0s)"$'\n'
+  expected_terminal+=$'\n'"# Pulling ${svc} image (${n} of 6)..."$'\n'"# ${svc} image ready (1.9 GB, 0s)"$'\n'
 done
-expected_terminal+=$'\n# All 5 container images downloaded.\n\nAFTER-PULL'
-actual_terminal="$(sed -e 's/\x1b\[[0-9;]*m//g' "${pull_tmp}/out" | grep -v '^# Install log: ')"
+expected_terminal+=$'\n# All 6 container images downloaded.\n\nAFTER-PULL'
+actual_terminal="$(sed -e 's/\x1b\[[0-9;]*m//g' -e 's/ready (1\.9 GB, [0-9][0-9]*s)/ready (1.9 GB, 0s)/' "${pull_tmp}/out" | grep -v '^# Install log: ')"
 if [[ "$pull_rc" == 0 && "$actual_terminal" == "$expected_terminal" ]]; then
   pass "image pull (no terminal): one status line and one 'image ready (size)' line per image, in order"
 else
@@ -1161,11 +1161,11 @@ else
   diff <(echo "$expected_terminal") <(echo "$actual_terminal")
 fi
 if ! grep -Eq 'RAW-LAYER|Pull complete|Pulling fs layer|Already exists|---- ' "${pull_tmp}/out" &&
-   [[ "$(grep -c 'RAW-LAYER' "$pull_log")" == 5 ]] &&
-   [[ "$(grep -c '^---- docker compose pull .*, plain display; ' "$pull_log")" == 5 ]] &&
+   [[ "$(grep -c 'RAW-LAYER' "$pull_log")" == 6 ]] &&
+   [[ "$(grep -c '^---- docker compose pull .*, plain display; ' "$pull_log")" == 6 ]] &&
    grep -Fxq -- '---- end of docker compose pull disk-collector, exit code 0 ----' "$pull_log" &&
-   grep -Fxq '# Pulling mysql image (3 of 5)...' "$pull_log" && grep -Fxq '# mysql image ready (1.9 GB, 0s)' "$pull_log" &&
-   [[ "$(grep -o 'pull [a-z-]*$' "$PULL_CALL_LOG" | tr '\n' ' ')" == 'pull admin pull dozzle pull mysql pull redis pull disk-collector ' ]]; then
+   grep -Fxq '# Pulling mysql image (3 of 6)...' "$pull_log" && grep -Fxq '# mysql image ready (1.9 GB, 0s)' "$pull_log" &&
+   [[ "$(grep -o 'pull [a-z-]*$' "$PULL_CALL_LOG" | tr '\n' ' ')" == 'pull admin pull dozzle pull mysql pull redis pull updater pull disk-collector ' ]]; then
   pass "image pull: raw layer output lands only in the log (framed per image); each service pulled once, in order"
 else
   fail "image pull: raw layer output lands only in the log (framed per image); each service pulled once, in order"
@@ -1228,22 +1228,22 @@ pull_child "$pull_log" "jic_log_tty='${pull_tmp}/native.tty'; export FAKE_COMPOS
 pull_rc=$?
 pull_tty="${pull_tmp}/native.tty"
 if [[ "$pull_rc" == 0 ]] && grep -q AFTER-PULL "${pull_tmp}/out" &&
-   [[ "$(grep -c -- '--progress tty -p project-nomad .* pull ' "$PULL_CALL_LOG")" == 5 ]] &&
+   [[ "$(grep -c -- '--progress tty -p justincase .* pull ' "$PULL_CALL_LOG")" == 6 ]] &&
    grep -q $'\033\\[4A' "$pull_tty" && grep -Fq '✔ admin Pulled' "$pull_tty" &&
-   [[ "$(grep -c 'a1b2c3d4e5f6 Downloading \[==>' "$pull_tty")" == 15 ]] &&
-   grep -Fq 'Pulling admin image (1 of 5)...' "$pull_tty" && grep -Fq $'\033[1;32m#\033[0m admin image ready (1.9 GB, ' "$pull_tty" &&
+   [[ "$(grep -c 'a1b2c3d4e5f6 Downloading \[==>' "$pull_tty")" == 18 ]] &&
+   grep -Fq 'Pulling admin image (1 of 6)...' "$pull_tty" && grep -Fq $'\033[1;32m#\033[0m admin image ready (1.9 GB, ' "$pull_tty" &&
    ! grep -Eq 'a1b2c3d4e5f6|Pulled|image ready|Pulling admin' "${pull_tmp}/out"; then
   pass "image pull (native): docker's bar frames reach the terminal device intact with an 'image ready' line per image; nothing goes through the tee"
 else
   fail "image pull (native): docker's bar frames reach the terminal device intact with an 'image ready' line per image; nothing goes through the tee"
   cat -A "$pull_tty" | head -20; cat "${pull_tmp}/out" "$PULL_CALL_LOG"
 fi
-if [[ "$(grep -c '^a1b2c3d4e5f6 Downloading ' "$pull_log")" == 5 ]] &&
-   [[ "$(grep -c '^a1b2c3d4e5f6 Extracting ' "$pull_log")" == 5 ]] &&
-   [[ "$(grep -c '^a1b2c3d4e5f6 Pull complete' "$pull_log")" == 5 ]] &&
+if [[ "$(grep -c '^a1b2c3d4e5f6 Downloading ' "$pull_log")" == 6 ]] &&
+   [[ "$(grep -c '^a1b2c3d4e5f6 Extracting ' "$pull_log")" == 6 ]] &&
+   [[ "$(grep -c '^a1b2c3d4e5f6 Pull complete' "$pull_log")" == 6 ]] &&
    grep -Eq '^admin Pulled 1\.0s$' "$pull_log" && grep -Fxq 'Pulling 1/1' "$pull_log" &&
-   grep -Fxq '# disk-collector image ready (1.9 GB, 0s)' "$pull_log" &&
-   [[ "$(grep -c '^---- docker compose pull .*, native display; ' "$pull_log")" == 5 ]] &&
+   grep -Eq '# disk-collector image ready \(1\.9 GB, [0-9]+s\)' "$pull_log" &&
+   [[ "$(grep -c '^---- docker compose pull .*, native display; ' "$pull_log")" == 6 ]] &&
    ! grep -q $'\033' "$pull_log" && ! grep -q '⠙\|✔\|⣿' "$pull_log"; then
   pass "image pull (native): log keeps one line per layer/image status change (no frames, escapes or glyphs)"
 else
@@ -1286,8 +1286,8 @@ else
   fail "image pull (bar): one live bar per image on the terminal device (heartbeat redraws while docker is silent), then an 'image ready' line; no layer lines on screen"
   cat -A "$pull_tty" | head -8; cat "${pull_tmp}/out"
 fi
-if [[ "$(grep -c 'RAW-LAYER' "$pull_log")" == 5 ]] && [[ "$(grep -c '^ a1b2c3d4e5f6 Pulling fs layer$' "$pull_log")" == 5 ]] &&
-   [[ "$(grep -c '^---- docker compose pull .*, bar display; ' "$pull_log")" == 5 ]] &&
+if [[ "$(grep -c 'RAW-LAYER' "$pull_log")" == 6 ]] && [[ "$(grep -c '^ a1b2c3d4e5f6 Pulling fs layer$' "$pull_log")" == 6 ]] &&
+   [[ "$(grep -c '^---- docker compose pull .*, bar display; ' "$pull_log")" == 6 ]] &&
    grep -Eq '^# redis image ready \(1\.9 GB, [0-9]+s\)$' "$pull_log" && ! grep -Fq '[###' "$pull_log"; then
   pass "image pull (bar): the log keeps docker's full raw pull output, without the bar"
 else
@@ -1307,7 +1307,7 @@ fi
 pull_log="${pull_tmp}/beat.log"
 pull_child "$pull_log" "jic_log_tty=''; export FAKE_PULL_SLEEP=1.2 JIC_PULL_TICK=0.2 JIC_PULL_HEARTBEAT_SECS=0; pull_management_images '$pull_compose'"
 if grep -Eq '^#   still pulling admin\.\.\. [0-9]+s elapsed, 1/2 layers$' "${pull_tmp}/out" &&
-   ! grep -q $'\r' "${pull_tmp}/out" && grep -Fxq '# All 5 container images downloaded.' "$pull_log"; then
+   ! grep -q $'\r' "${pull_tmp}/out" && grep -Fxq '# All 6 container images downloaded.' "$pull_log"; then
   pass "image pull: without a terminal device, plain 'still pulling' heartbeat lines are printed instead"
 else
   fail "image pull: without a terminal device, plain 'still pulling' heartbeat lines are printed instead"

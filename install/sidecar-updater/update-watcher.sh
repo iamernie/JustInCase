@@ -1,13 +1,13 @@
 #!/bin/bash
 
-# Project NOMAD Update Sidecar - Polls for update requests and executes them
+# JustInCase Update Sidecar (personal fork of Project NOMAD) - polls for update requests and executes them
 
 SHARED_DIR="/shared"
 REQUEST_FILE="${SHARED_DIR}/update-request"
 STATUS_FILE="${SHARED_DIR}/update-status"
 LOG_FILE="${SHARED_DIR}/update-log"
 COMPOSE_FILE="/opt/project-nomad/compose.yml"
-COMPOSE_PROJECT_NAME="project-nomad"
+COMPOSE_PROJECT_NAME="justincase"
 
 log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" | tee -a "$LOG_FILE"
@@ -43,7 +43,7 @@ perform_update() {
 
     # Apply target image tag to compose.yml before pulling
     log "Applying image tag '${target_tag}' to compose.yml..."
-    if sed -i "s|\(image: ghcr\.io/crosstalk-solutions/project-nomad\):.*|\1:${target_tag}|" "$COMPOSE_FILE" 2>> "$LOG_FILE"; then
+    if sed -i "s|\(image: ghcr\.io/iamernie/justincase\):.*|\1:${target_tag}|" "$COMPOSE_FILE" 2>> "$LOG_FILE"; then
         log "Successfully updated compose.yml admin image tag to '${target_tag}'"
     else
         log "ERROR: Failed to update compose.yml image tag"
@@ -226,7 +226,7 @@ while true; do
         log "Request data: $REQUEST_DATA"
 
         # Extract target tag from request (defaults to "latest" if not provided)
-        TARGET_TAG=$(echo "$REQUEST_DATA" | jq -r '.target_tag // "latest"')
+        TARGET_TAG=$(echo "$REQUEST_DATA" | jq -r '.target_tag // "main"')
         log "Target image tag: ${TARGET_TAG}"
 
         # Remove the request file to prevent re-processing
