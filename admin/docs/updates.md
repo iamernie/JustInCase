@@ -23,7 +23,7 @@ You can update any of these on demand, or set any of them to update automaticall
 To check for and install updates yourself:
 
 1. Go to **[Settings → Check for Updates](/settings/update)**.
-2. If a software update is available, click to install it. JustInCase downloads the update and restarts (usually 2–5 minutes).
+2. If a software update is available, click to install it. JustInCase downloads the update and restarts (usually 2–5 minutes). After you click **Check Again**, the page also shows the release notes of the version on offer, with a link to the full notes on GitHub.
 3. Apps can be updated from their card in the [Supply Depot](/supply-depot) using **Manage › Update**.
 4. Content is managed from **Settings → Content Manager** and **Content Explorer**, where you can download newer versions of installed libraries and maps.
 

@@ -15,12 +15,16 @@ import CoreAutoUpdateSection from '~/components/updates/CoreAutoUpdateSection'
 import AppAutoUpdateSection from '~/components/updates/AppAutoUpdateSection'
 import ContentAutoUpdateSection from '~/components/updates/ContentAutoUpdateSection'
 import ContentUpdatesSection from '~/components/updates/ContentUpdatesSection'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 
 type Props = {
   updateAvailable: boolean
   latestVersion: string
   currentVersion: string
   earlyAccess: boolean
+  releaseNotes?: string
+  releaseUrl?: string
 }
 
 const STAGE_LABELS: Record<SystemUpdateStatus['stage'], string> = {
@@ -159,6 +163,8 @@ export default function SystemUpdatePage(props: { system: Props }) {
           updateAvailable: data.updateAvailable,
           latestVersion: data.latestVersion,
           currentVersion: data.currentVersion,
+          releaseNotes: data.releaseNotes,
+          releaseUrl: data.releaseUrl,
         })
         if (data.updateAvailable) {
           addNotification({
@@ -316,6 +322,35 @@ export default function SystemUpdatePage(props: { system: Props }) {
                   </>
                 )}
               </div>
+              {!isUpdating && versionInfo.updateAvailable && versionInfo.releaseNotes && (
+                <div className="mb-6 text-left border rounded-lg p-4 max-w-3xl mx-auto">
+                  <h3 className="text-lg font-semibold text-desert-green mb-2">
+                    What's new in {versionInfo.latestVersion}
+                  </h3>
+                  <div className="prose prose-sm max-w-none max-h-96 overflow-y-auto text-desert-stone-dark">
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      components={{
+                        a: ({ node, ...props }: any) => (
+                          <a {...props} target="_blank" rel="noopener noreferrer" />
+                        ),
+                      }}
+                    >
+                      {versionInfo.releaseNotes}
+                    </ReactMarkdown>
+                  </div>
+                  {versionInfo.releaseUrl && (
+                    <a
+                      href={versionInfo.releaseUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-block mt-3 text-sm font-medium text-desert-green hover:underline"
+                    >
+                      Full release notes
+                    </a>
+                  )}
+                </div>
+              )}
               {isUpdating && updateStatus && (
                 <div className="mb-4">
                   <div className="w-full bg-desert-stone-light rounded-full h-3 overflow-hidden">

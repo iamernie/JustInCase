@@ -101,6 +101,8 @@ export type CheckLatestVersionResult = {
   currentVersion: string,
   latestVersion: string,
   message?: string
+  releaseNotes?: string
+  releaseUrl?: string
 }
 
 export type AutoUpdateEligibleTarget = {

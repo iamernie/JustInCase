@@ -691,6 +691,8 @@ export class SystemService {
     currentVersion: string
     latestVersion: string
     message?: string
+    releaseNotes?: string
+    releaseUrl?: string
   }> {
     try {
       const currentVersion = SystemService.getAppVersion()
@@ -711,21 +713,28 @@ export class SystemService {
       const earlyAccess = (await KVStore.getValue('system.earlyAccess')) ?? false
 
       let latestVersion: string
+      let release: any
       if (earlyAccess) {
         const response = await axios.get(
           'https://api.github.com/repos/iamernie/JustInCase/releases',
           { headers: { Accept: 'application/vnd.github+json' }, timeout: 5000 }
         )
         if (!response?.data?.length) throw new Error('No releases found')
-        latestVersion = response.data[0].tag_name.replace(/^v/, '').trim()
+        release = response.data[0]
+        latestVersion = release.tag_name.replace(/^v/, '').trim()
       } else {
         const response = await axios.get(
           'https://api.github.com/repos/iamernie/JustInCase/releases/latest',
           { headers: { Accept: 'application/vnd.github+json' }, timeout: 5000 }
         )
         if (!response?.data?.tag_name) throw new Error('Invalid response from GitHub API')
-        latestVersion = response.data.tag_name.replace(/^v/, '').trim()
+        release = response.data
+        latestVersion = release.tag_name.replace(/^v/, '').trim()
       }
+      // Release notes (Markdown) and page URL come from the release already fetched above.
+      const releaseNotes =
+        typeof release?.body === 'string' ? release.body.trim().slice(0, 12000) : ''
+      const releaseUrl = typeof release?.html_url === 'string' ? release.html_url : undefined
 
       logger.info(`Current version: ${currentVersion}, Latest version: ${latestVersion}`)
 
@@ -743,6 +752,8 @@ export class SystemService {
         updateAvailable,
         currentVersion,
         latestVersion,
+        releaseNotes,
+        releaseUrl,
       }
     } catch (error) {
       logger.error('Error checking latest version:', error)
