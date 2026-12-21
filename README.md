@@ -1,3 +1,15 @@
+> [!WARNING]
+> # :no_entry: PERSONAL FORK - NOT FOR PUBLIC USE
+> **Project JustInCase is a personal fork of [Project NOMAD](https://github.com/Crosstalk-Solutions/project-nomad), built for one specific Raspberry Pi 4 in one specific house.**
+> **It is not meant for anyone else to use.**
+>
+> - **No support. No issues. No warranty.** If it breaks, only its owner can fix it, on his own schedule.
+> - **Looking for an offline knowledge server?** Use [**Project NOMAD**](https://github.com/Crosstalk-Solutions/project-nomad) by [Crosstalk Solutions](https://github.com/Crosstalk-Solutions) instead. It is the real project, it supports far more hardware, and it is excellent.
+> - This fork exists because stock NOMAD does not run on a Pi 4 and its owner wanted no AI in the stack. That is the whole story.
+> - Not affiliated with or endorsed by Crosstalk Solutions or the Raspberry Pi Foundation.
+
+---
+
 <div align="center">
 
 <img src="docs/brand/justincase-badge.svg" alt="Project JustInCase" width="340">
