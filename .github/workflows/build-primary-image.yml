@@ -2,9 +2,16 @@ name: Build Primary Docker Image
 
 # JustInCase fork: builds the admin image for linux/amd64 + linux/arm64 (Raspberry Pi 4)
 # and publishes it to ghcr.io/iamernie/justincase.
-#   - push to main      -> :main and :sha-<short>   (compose pins :main)
-#   - workflow_dispatch -> :<version>, :v<version> (+ :latest if requested), as upstream does
-# No tag-push trigger on purpose: re-pushing upstream's inherited v* tags must not start builds.
+#   - push to main touching image inputs -> :main and :sha-<short>   (compose pins :main)
+#       Only files that end up in the image count (paths below). README, docs/, install scripts,
+#       other workflows, etc. do NOT rebuild.
+#   - push of a fork release tag v<semver>-jic<...> (e.g. v1.35.3-jic.1)
+#                       -> :1.35.3-jic.1, :v1.35.3-jic.1 and :sha-<short>   (never :latest)
+#       This is how a known-good image gets a permanent name. The pattern requires "-jic" so
+#       syncing upstream's plain v* tags (v1.36.0, ...) into the fork never starts a build.
+#   - workflow_dispatch -> :<version>, :v<version> (+ :latest if requested), plus :<branch> and
+#       :sha-<short>, as before
+# GitHub does not evaluate path filters for tag pushes, so a tag always builds.
 #
 # Layout: each platform builds on its own native runner (no QEMU) and pushes by digest;
 # the merge job then publishes one multi-arch manifest list under the tags.
@@ -13,10 +20,23 @@ name: Build Primary Docker Image
 on:
   push:
     branches: [main]
+    tags: ['v*-jic*']
+    # Everything the Dockerfile reads (keep in sync with its ADD/COPY lines). README.md is also
+    # copied into the image but deliberately excluded: the in-image copy refreshes on the next real build.
+    paths:
+      - 'admin/**'
+      - 'collections/conditions.json'
+      - 'collections/natural_remedies.json'
+      - 'collections/home_remedies.json'
+      - 'install/entrypoint.sh'
+      - 'install/calibre-empty-library/**'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - '.github/workflows/build-primary-image.yml'
   workflow_dispatch:
     inputs:
       version:
-        description: 'Semantic version to label the Docker image under (no "v" prefix, e.g. "1.2.3"). Leave empty to use the root package.json version.'
+        description: 'Semantic version to label the Docker image under (a leading "v" is stripped, e.g. "1.2.3"). Leave empty to use the root package.json version.'
         required: false
         type: string
       tag_latest:
@@ -40,15 +60,38 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      versioned: ${{ steps.version.outputs.versioned }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
       - name: Resolve version
         id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          v="${{ inputs.version }}"
-          if [[ -z "$v" ]]; then v="$(jq -r .version package.json)"; fi
+          # versioned=true -> publish :<version> and :v<version> (tag push or manual run).
+          versioned=false
+          if [[ "$EVENT_NAME" == push && "$REF_TYPE" == tag ]]; then
+            v="${REF_NAME#v}"
+            versioned=true
+          elif [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+            v="${INPUT_VERSION#v}"
+            if [[ -z "$v" ]]; then v="$(jq -r .version package.json)"; fi
+            versioned=true
+          else
+            v="$(jq -r .version package.json)"
+          fi
+          # Docker tags allow [A-Za-z0-9_.-]; require a semver core so a typo fails here, not in merge.
+          if [[ ! "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9_.-]+)?$ ]]; then
+            echo "::error::'${v}' is not a usable version (expected e.g. 1.35.3 or 1.35.3-jic.1)"
+            exit 1
+          fi
+          echo "Resolved version ${v} (event=${EVENT_NAME}, ref=${REF_TYPE}/${REF_NAME}, versioned=${versioned})"
           echo "version=${v}" >> "$GITHUB_OUTPUT"
+          echo "versioned=${versioned}" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.platform }}
@@ -143,8 +186,8 @@ jobs:
           tags: |
             type=ref,event=branch
             type=sha,format=short
-            type=raw,value=${{ needs.prepare.outputs.version }},enable=${{ github.event_name == 'workflow_dispatch' }}
-            type=raw,value=v${{ needs.prepare.outputs.version }},enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=${{ needs.prepare.outputs.version }},enable=${{ needs.prepare.outputs.versioned == 'true' }}
+            type=raw,value=v${{ needs.prepare.outputs.version }},enable=${{ needs.prepare.outputs.versioned == 'true' }}
             type=raw,value=latest,enable=${{ github.event_name == 'workflow_dispatch' && inputs.tag_latest }}
           flavor: |
             latest=false
