@@ -1,6 +1,6 @@
 {
   "name": "justincase",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Project JustInCase - offline knowledge server for Raspberry Pi 4 (fork of Project NOMAD)",
   "main": "index.js",
   "scripts": {

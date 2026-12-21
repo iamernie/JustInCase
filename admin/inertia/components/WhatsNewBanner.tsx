@@ -15,12 +15,12 @@ import Alert from '~/components/Alert'
  * `highlights`. No schema or migration needed.
  */
 const WHATS_NEW = {
-  version: '1.0',
-  title: 'Welcome to JustInCase',
+  version: '1.1',
+  title: 'Fallback Hotspot',
   highlights: [
-    'JustInCase is the offline knowledge server for Raspberry Pi 4.',
-    'Wikipedia, maps and notes work without internet.',
-    'See the release notes for what is in v1.0.',
+    'When the cable loses internet, your device turns its own WiFi into an access point.',
+    'Phones and laptops join it and keep using Wikipedia, maps and notes.',
+    'Set it up under Settings > Fallback Hotspot. See the release notes for v1.1.0.',
   ],
 }
 
