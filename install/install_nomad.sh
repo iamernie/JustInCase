@@ -1,10 +1,10 @@
 #!/bin/bash
 
-# Project NOMAD Installation Script
+# JustInCase Installation Script (personal fork of Project NOMAD)
 
 ###################################################################################################################################################################################################
 
-# Script                | Project NOMAD Installation Script
+# Script                | JustInCase Installation Script
 # Version               | 1.0.0
 # Author                | Crosstalk Solutions, LLC
 # Website               | https://crosstalksolutions.com
@@ -28,7 +28,7 @@ GREEN='\033[1;32m' # Light Green.
 #                                                                                                                                                                                                 #
 ###################################################################################################################################################################################################
 
-WHIPTAIL_TITLE="JustInCase (Project NOMAD) Installation"
+WHIPTAIL_TITLE="JustInCase Installation"
 NOMAD_DIR="/opt/project-nomad"
 # JustInCase: the compose file + helper scripts ("bundled files") are copied from the directory this
 # script lives in (repo-on-device flow). When they are not there, e.g. the single-curl install
@@ -108,17 +108,16 @@ header_red() {
 banner() {
   echo ""
   echo -e "${GREEN}"
-  cat <<'NOMAD_ART'
-                             P R O J E C T
-                    _   _  ___  __  __    _    ____
-                   | \ | |/ _ \|  \/  |  / \  |  _ \
-                   |  \| | | | | |\/| | / _ \ | | | |
-                   | |\  | |_| | |  | |/ ___ \| |_| |
-                   |_| \_|\___/|_|  |_/_/   \_\____/
-NOMAD_ART
+  cat <<'JIC_ART'
+     _           _   ___        ____
+    | |_   _ ___| |_|_ _|_ __  / ___|__ _ ___  ___
+ _  | | | | / __| __|| || '_ \| |   / _` / __|/ _ \
+| |_| | |_| \__ \ |_ | || | | | |__| (_| \__ \  __/
+ \___/ \__,_|___/\__|___|_| |_|\____\__,_|___/\___|
+JIC_ART
   echo -e "${RESET}"
-  echo -e "${WHITE_R}                 Offline knowledge and education server${RESET}\n"
-  echo -e "${WHITE_R}          JustInCase edition: Raspberry Pi 4 (arm64), no AI Assistant${RESET}\n"
+  echo -e "${WHITE_R}          Offline by design. Ready for anything.${RESET}\n"
+  echo -e "${WHITE_R}          Offline knowledge and education server for Raspberry Pi 4 (arm64), no AI Assistant${RESET}\n"
   echo -e "${GREEN}#########################################################################${RESET}\n"
 }
 
@@ -425,8 +424,8 @@ check_docker_compose() {
 }
 
 get_install_confirmation(){
-  echo -e "${YELLOW}#${RESET} This script will install Project NOMAD and its dependencies on your machine."
-  echo -e "${YELLOW}#${RESET} If you already have Project NOMAD installed with customized config or data, please be aware that running this installation script may overwrite existing files and configurations. It is highly recommended to back up any important data/configs before proceeding."
+  echo -e "${YELLOW}#${RESET} This script will install JustInCase and its dependencies on your machine."
+  echo -e "${YELLOW}#${RESET} If you already have JustInCase installed with customized config or data, please be aware that running this installation script may overwrite existing files and configurations. It is highly recommended to back up any important data/configs before proceeding."
   read -p "Are you sure you want to continue? (y/N): " choice
   case "$choice" in
     y|Y )
@@ -444,9 +443,9 @@ accept_terms() {
   echo "License Agreement & Terms of Use"
   echo "__________________________"
   printf "\n\n"
-  echo "Project NOMAD is licensed under the Apache License 2.0. The full license can be found at https://www.apache.org/licenses/LICENSE-2.0 or in the LICENSE file of this repository."
+  echo "JustInCase (a personal fork of Project NOMAD) is licensed under the Apache License 2.0. The full license can be found at https://www.apache.org/licenses/LICENSE-2.0 or in the LICENSE file of this repository."
   printf "\n"
-  echo "By accepting this agreement, you acknowledge that you have read and understood the terms and conditions of the Apache License 2.0 and agree to be bound by them while using Project NOMAD"
+  echo "By accepting this agreement, you acknowledge that you have read and understood the terms and conditions of the Apache License 2.0 and agree to be bound by them while using JustInCase"
   echo -e "\n\n"
   read -p "I have read and accept License Agreement & Terms of Use (y/N)? " choice
   case "$choice" in
@@ -463,7 +462,7 @@ accept_terms() {
 create_nomad_directory(){
   # Ensure the main installation directory exists
   if [[ ! -d "$NOMAD_DIR" ]]; then
-    echo -e "${YELLOW}#${RESET} Creating directory for Project NOMAD at $NOMAD_DIR...\\n"
+    echo -e "${YELLOW}#${RESET} Creating directory for JustInCase at $NOMAD_DIR...\\n"
     sudo mkdir -p "$NOMAD_DIR"
     sudo chown "$(whoami):$(whoami)" "$NOMAD_DIR"
 
