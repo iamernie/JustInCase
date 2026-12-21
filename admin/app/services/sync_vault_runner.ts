@@ -39,6 +39,7 @@ import type {
   SyncVaultRunStatus,
 } from '../../types/sync-vault.js'
 import {
+  RCLONE_CONFIG_PATH,
   SECTION_PATTERN,
   buildPostSizeArgv,
   buildPreflightArgv,
@@ -80,6 +81,12 @@ export const SYNC_VAULT_NO_NEW_PRIVILEGES = true
 export const PREFLIGHT_TIMEOUT_MS = 10 * 60 * 1000
 /** How long a local size of the copy may take. */
 export const LOCAL_SIZE_TIMEOUT_MS = 10 * 60 * 1000
+/** How long a local `rclone config …` / `rclone obscure` may take. */
+export const CONFIG_COMMAND_TIMEOUT_MS = 60 * 1000
+/** How long the connection test (`lsf <section>: --max-depth 1`) may take. */
+export const TEST_REMOTE_TIMEOUT_MS = 60 * 1000
+/** The only rclone subcommands configCommand runs. */
+const CONFIG_SUBCOMMANDS: ReadonlySet<string> = new Set(['config', 'obscure'])
 /** Grace period for rclone to exit on SIGTERM (cancel, timeout). */
 const STOP_GRACE_SECONDS = 10
 
@@ -185,6 +192,20 @@ export interface SyncVaultSizeResult extends SyncVaultRunnerResult {
 }
 
 export type SyncVaultTokenOutcome = 'unchanged' | 'saved' | 'save_failed'
+
+/** Output of configCommand and testRemote. stdout and stderr went through scrubForLog. */
+export interface SyncVaultCommandOutput {
+  /** rclone's exit code; -1 when there was none (timeout). */
+  exitCode: number
+  stdout: string
+  stderr: string
+}
+
+export interface SyncVaultTestOutput extends SyncVaultCommandOutput {
+  /** The section is not in the master config, so nothing ran. */
+  missing: boolean
+  timedOut: boolean
+}
 
 export interface SyncVaultSyncResult extends SyncVaultRunnerResult {
   /** Last --stats-one-line line, scrubbed ("1.2 GiB / 5 GiB, 25%, 3 MiB/s, ETA 3m"). */
@@ -611,6 +632,93 @@ export class SyncVaultRunner {
       if (token !== 'save_failed') await this.fs.rm(dir, { recursive: true, force: true })
     }
     return runIds
+  }
+
+  /**
+   * Run `rclone config …` or `rclone obscure …` against the MASTER config, with
+   * no network (NetworkMode 'none'), the memory limit, and the container always
+   * removed afterwards. `--config /config/rclone.conf` is inserted after the
+   * subcommand. argv is passed as an array, never through a shell; a secret
+   * argument must be the last element (after `--`).
+   *
+   * The master's DIRECTORY (storage/sync-vault, 0700) is bound at /config, not
+   * the file itself: rclone saves its config by renaming the old file to
+   * rclone.conf.old and renaming a temp file over it, and a rename over a
+   * single-file bind mount fails (EBUSY). Afterwards rclone.conf.old is deleted
+   * and the master is chmodded back to 0600.
+   *
+   * Non-zero exits do not throw. stdout and stderr go through scrubForLog
+   * (an `obscure` result is a bare word and is not touched by it).
+   */
+  async configCommand(argv: string[]): Promise<SyncVaultCommandOutput> {
+    if (
+      !Array.isArray(argv) ||
+      argv.length === 0 ||
+      !CONFIG_SUBCOMMANDS.has(argv[0]) ||
+      argv.some((a) => typeof a !== 'string' || a.includes('\0'))
+    ) {
+      throw new Error('Sync Vault: invalid config command')
+    }
+    await this.ensureDir(this.svDir)
+    const hostRoot = (await this.docker.getHostStorageRoot()).replace(/\/+$/, '')
+    const key = this.opKey('config', 0)
+    const spec: SyncVaultContainerSpec = {
+      Image: RCLONE_IMAGE,
+      name: `${SYNC_VAULT_CONTAINER_PREFIX}${key}`,
+      Labels: { [SYNC_VAULT_LABEL]: 'run', [SYNC_VAULT_RUN_LABEL]: key },
+      Cmd: [argv[0], '--config', RCLONE_CONFIG_PATH, ...argv.slice(1)],
+      Tty: false,
+      HostConfig: {
+        // Removed by runContainer right after its output is read (an
+        // auto-removed container can vanish before its logs are fetched).
+        AutoRemove: false,
+        Binds: [`${hostRoot}/sync-vault:${CONTAINER_CONFIG_DIR}`],
+        Memory: SYNC_VAULT_MEMORY_BYTES,
+        LogConfig: { Type: 'json-file', Config: { 'max-size': '10m', 'max-file': '3' } },
+        ...(SYNC_VAULT_DROP_ALL_CAPS && { CapDrop: ['ALL'] }),
+        ...(SYNC_VAULT_NO_NEW_PRIVILEGES && { SecurityOpt: ['no-new-privileges'] }),
+        NetworkMode: 'none',
+      },
+    }
+    try {
+      const out = await this.runContainer(spec, key, CONFIG_COMMAND_TIMEOUT_MS)
+      return {
+        exitCode: out.timedOut ? -1 : out.exitCode,
+        stdout: scrubForLog(out.stdout),
+        stderr: scrubForLog(out.stderr),
+      }
+    } finally {
+      await this.fs.rm(`${this.masterPath}.old`, { force: true }).catch(() => undefined)
+      await this.fs.chmod(this.masterPath, 0o600).catch(() => undefined)
+    }
+  }
+
+  /**
+   * Connection test: `rclone lsf <section>: --max-depth 1` with a 60 s timeout,
+   * through the same per-run config (and token write-back) as a sync. The
+   * preflight is not reused because `size` walks the whole tree.
+   */
+  async testRemote(remote: SyncVaultRunnerRemote): Promise<SyncVaultTestOutput> {
+    const section = this.sectionOf(remote)
+    const none = { exitCode: -1, stdout: '', stderr: '', missing: true, timedOut: false }
+    if (!section) return none
+    const argv = ['lsf', '--config', RCLONE_CONFIG_PATH, `${section}:`, '--max-depth', '1']
+    const out = await this.runNetworked(
+      this.opKey('test', remote.id),
+      section,
+      'preflight',
+      argv,
+      undefined,
+      TEST_REMOTE_TIMEOUT_MS
+    )
+    if ('missing' in out) return none
+    return {
+      exitCode: out.outcome.timedOut ? -1 : out.outcome.exitCode,
+      stdout: scrubForLog(out.outcome.stdout),
+      stderr: scrubForLog(out.outcome.stderr),
+      missing: false,
+      timedOut: out.outcome.timedOut,
+    }
   }
 
   // ── Internals ──
