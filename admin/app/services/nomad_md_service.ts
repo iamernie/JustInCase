@@ -7,7 +7,7 @@ import { ensureDirectoryExists, getFile } from '../utils/fs.js'
 /**
  * Manages the user-editable `NOMAD.md` file that is injected as a system prompt
  * during chat completions. The file lives in the admin storage directory
- * (`/app/storage/NOMAD.md` in the container, `/opt/project-nomad/storage/NOMAD.md`
+ * (`/app/storage/NOMAD.md` in the container, `/opt/justincase/storage/NOMAD.md`
  * on the host), so an end user can also edit it directly on disk. The file is
  * created lazily on the first save — a missing or empty file simply means no
  * custom prompt is injected.

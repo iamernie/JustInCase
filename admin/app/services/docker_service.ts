@@ -44,7 +44,7 @@ export class DockerService {
   // Hardcoded production default host storage root. A seeded/frozen child bind can
   // still carry this prefix even after NOMAD_STORAGE_PATH is set elsewhere, so it's
   // matched alongside the env value when relocating binds (#938).
-  public static DEFAULT_HOST_STORAGE_ROOT = '/opt/project-nomad/storage'
+  public static DEFAULT_HOST_STORAGE_ROOT = '/opt/justincase/storage'
 
   // Resolved once: the host filesystem path backing the admin's /app/storage mount.
   // Child-service binds are rewritten to live under this so relocating the admin

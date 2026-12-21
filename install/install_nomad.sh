@@ -29,7 +29,7 @@ GREEN='\033[1;32m' # Light Green.
 ###################################################################################################################################################################################################
 
 WHIPTAIL_TITLE="JustInCase Installation"
-NOMAD_DIR="/opt/project-nomad"
+NOMAD_DIR="/opt/justincase"
 # JustInCase: the compose file + helper scripts ("bundled files") are copied from the directory this
 # script lives in (repo-on-device flow). When they are not there, e.g. the single-curl install
 #   curl -fsSL https://raw.githubusercontent.com/iamernie/JustInCase/main/install/install_nomad.sh | sudo bash
@@ -56,7 +56,7 @@ script_option_debug='true'
 accepted_terms='false'
 local_ip_address=''
 preflight_compose_file=''
-# JustInCase: optional data drive (USB SSD) that holds /opt/project-nomad + Docker's data-root.
+# JustInCase: optional data drive (USB SSD) that holds /opt/justincase + Docker's data-root.
 data_mount_point='/mnt/justincase-data'
 DATA_DRIVE_MIN_BYTES=$((4 * 1024 * 1024 * 1024))
 FSTAB_FILE='/etc/fstab'
@@ -556,7 +556,7 @@ accept_terms() {
 
 # JustInCase: the compose project was renamed from the upstream name. If containers from a
 # previous (old-named) install are still running, remove them so the renamed stack can bind
-# the same ports. Data is bind-mounted under /opt/project-nomad and is not touched.
+# the same ports. Data is bind-mounted under /opt/justincase and is not touched.
 cleanup_legacy_project_containers() {
   local legacy_ids
   legacy_ids=$(sudo docker ps -aq --filter "label=com.docker.compose.project=project-nomad" 2>/dev/null || true)
@@ -1087,7 +1087,7 @@ cleanup_preflight_compose_file() {
 
 ###################################################################################################
 # JustInCase: data drive. Offers an unmounted extra drive (e.g. the USB SSD) and, if accepted,
-# mounts it at $data_mount_point (fstab by UUID), bind-mounts ${data_mount_point}/project-nomad
+# mounts it at $data_mount_point (fstab by UUID), bind-mounts ${data_mount_point}/justincase
 # onto $NOMAD_DIR and points Docker's data-root at ${data_mount_point}/docker, so MySQL, Redis,
 # content, logs, images and container layers all live on the drive instead of the SD card.
 # Runs after the host preflight and before the first image pull. Never formats without a
@@ -1377,7 +1377,7 @@ configure_docker_data_root() {
 }
 
 relocate_nomad_to_data_drive() {
-  local src="${data_mount_point}/project-nomad" existing_src
+  local src="${data_mount_point}/justincase" existing_src
   if [[ -n "$(ls -A "$src" 2>/dev/null)" ]]; then
     echo -e "${YELLOW}#${RESET} ${src} already has files (previous install?). Content is kept; the database is reset by this installer as usual.\\n"
   fi
@@ -2231,7 +2231,7 @@ setup_pi_prep() {
 
 success_message() {
   echo -e "${GREEN}#${RESET} Project JustInCase installation completed successfully!\\n"
-  echo -e "${GREEN}#${RESET} Installation files are located at /opt/project-nomad\\n\n"
+  echo -e "${GREEN}#${RESET} Installation files are located at /opt/justincase\\n\n"
   echo -e "${GREEN}#${RESET} Data: ${NOMAD_DIR} is on $(disk_of_path "$NOMAD_DIR"); Docker data-root is $(get_docker_root_dir)\\n"
   echo -e "${GREEN}#${RESET} JustInCase's Command Center should automatically start whenever your device reboots. However, if you need to start it manually, you can always do so by running: ${WHITE_R}${NOMAD_DIR}/start_nomad.sh${RESET}\\n"
   echo -e "${GREEN}#${RESET} You can now access the management interface at http://localhost:8080 or http://${local_ip_address}:8080\\n"

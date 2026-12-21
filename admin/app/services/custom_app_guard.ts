@@ -25,7 +25,7 @@ const TRUSTED_REGISTRIES = ['docker.io', 'registry-1.docker.io', 'ghcr.io', 'lsc
 
 /** Resolve the managed storage root (where bind mounts are expected to live). */
 export function getStorageRoot(): string {
-  return normalize(env.get('NOMAD_STORAGE_PATH', '/opt/project-nomad/storage')).replace(/\/+$/, '')
+  return normalize(env.get('NOMAD_STORAGE_PATH', '/opt/justincase/storage')).replace(/\/+$/, '')
 }
 
 /** Normalize an absolute path: collapse `..`/`.` segments and strip any trailing slash. */
@@ -50,7 +50,7 @@ export function evaluateBindMounts(
   const warnings: string[] = []
 
   const storageRoot = getStorageRoot()
-  // The install tree is the parent of the storage root (e.g. /opt/project-nomad). Mounting it —
+  // The install tree is the parent of the storage root (e.g. /opt/justincase). Mounting it —
   // or any ancestor, up to and including `/` — would hand a container project-nomad's own files.
   const installRoot = dirname(storageRoot)
 
@@ -89,7 +89,7 @@ export function evaluateBindMounts(
       continue
     }
 
-    // At or above project-nomad's own install tree (covers `/`, `/opt`, `/opt/project-nomad`).
+    // At or above project-nomad's own install tree (covers `/`, `/opt`, `/opt/justincase`).
     if (host === installRoot || isWithin(installRoot, host)) {
       blocked.push(
         `Mounting "${hostPath}" would expose project-nomad's own files and is not allowed.`

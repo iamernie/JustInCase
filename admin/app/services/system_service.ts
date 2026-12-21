@@ -1118,7 +1118,7 @@ export class SystemService {
     }
 
     try {
-      const storagePath = env.get('NOMAD_STORAGE_PATH', '/opt/project-nomad/storage')
+      const storagePath = env.get('NOMAD_STORAGE_PATH', '/opt/justincase/storage')
       const fsSizes = await si.fsSize()
       // Find the filesystem whose mount point is the longest prefix of storagePath
       const fs = fsSizes
