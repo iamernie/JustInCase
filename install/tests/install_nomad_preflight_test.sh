@@ -158,7 +158,7 @@ rmdir "$side_effect_dir"
 (
   NOMAD_DIR="$side_effect_dir"
   check_is_debian_based() { :; }
-  check_is_x86_64() { :; }
+  check_is_aarch64() { :; }
   check_is_bash() { :; }
   check_has_sudo() { :; }
   ensure_dependencies_installed() { :; }

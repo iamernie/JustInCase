@@ -34,7 +34,8 @@ export default function BenchmarkPage(props: {
     currentBenchmarkId: string | null
   }
 }) {
-  const { aiAssistantName } = usePage<{ aiAssistantName: string }>().props
+  // JustInCase: jicNoAi hides the Full/AI Only buttons and AI sections (System Only stays)
+  const { aiAssistantName, jicNoAi } = usePage<{ aiAssistantName: string; jicNoAi?: boolean }>().props
   const queryClient = useQueryClient()
   const aiInstalled = useServiceInstalledStatus(SERVICE_NAMES.OLLAMA)
   const [isRunning, setIsRunning] = useState(props.benchmark.status !== 'idle')
@@ -284,6 +285,7 @@ export default function BenchmarkPage(props: {
                     performance. The benchmark takes approximately 3-6 minutes to complete.
                   </p>
                   <div className="flex flex-wrap gap-4">
+                    {!jicNoAi && (
                     <StyledButton
                       onClick={handleFullBenchmarkClick}
                       disabled={runBenchmark.isPending}
@@ -291,6 +293,7 @@ export default function BenchmarkPage(props: {
                     >
                       Run Full Benchmark
                     </StyledButton>
+                    )}
                     <StyledButton
                       variant="secondary"
                       onClick={() => runBenchmark.mutate('system')}
@@ -299,6 +302,7 @@ export default function BenchmarkPage(props: {
                     >
                       System Only
                     </StyledButton>
+                    {!jicNoAi && (
                     <StyledButton
                       variant="secondary"
                       onClick={() => runBenchmark.mutate('ai')}
@@ -312,8 +316,9 @@ export default function BenchmarkPage(props: {
                     >
                       AI Only
                     </StyledButton>
+                    )}
                   </div>
-                  {!aiInstalled && (
+                  {!aiInstalled && !jicNoAi && (
                     <p className="text-sm text-desert-stone-dark">
                       <span className="text-amber-600">Note:</span> {aiAssistantName} is not
                       installed.
@@ -465,6 +470,7 @@ export default function BenchmarkPage(props: {
 
                       {/* Show message for partial benchmarks */}
                       {latestResult &&
+                        !jicNoAi &&
                         !latestResult.submitted_to_repository &&
                         !canShareBenchmark && (
                           <Alert
@@ -544,6 +550,7 @@ export default function BenchmarkPage(props: {
               </section>
 
               {/* AI Performance Section */}
+              {!jicNoAi && (
               <section className="mb-12">
                 <h2 className="text-2xl font-bold text-desert-green mb-6 flex items-center gap-2">
                   <div className="w-1 h-6 bg-desert-green" />
@@ -603,6 +610,7 @@ export default function BenchmarkPage(props: {
                   </div>
                 )}
               </section>
+              )}
 
               <section className="mb-12">
                 <h2 className="text-2xl font-bold text-desert-green mb-6 flex items-center gap-2">

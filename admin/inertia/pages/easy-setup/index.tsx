@@ -109,8 +109,11 @@ const WIKIPEDIA_STATE_KEY = 'wikipedia-state'
 export default function EasySetupWizard(props: {
   system: { services: ServiceSlim[]; remoteOllamaUrl: string }
 }) {
-  const { aiAssistantName } = usePage<{ aiAssistantName: string }>().props
-  const CORE_CAPABILITIES = buildCoreCapabilities(aiAssistantName)
+  const { aiAssistantName, jicNoAi } = usePage<{ aiAssistantName: string; jicNoAi?: boolean }>().props
+  // JustInCase: no AI capability card when JIC_NO_AI=true
+  const CORE_CAPABILITIES = buildCoreCapabilities(aiAssistantName).filter(
+    (cap) => !(jicNoAi && cap.id === 'ai')
+  )
 
   const [currentStep, setCurrentStep] = useState<WizardStep>(1)
   const [selectedServices, setSelectedServices] = useState<string[]>([])
@@ -178,6 +181,7 @@ export default function EasySetupWizard(props: {
       return res.models
     },
     refetchOnWindowFocus: false,
+    enabled: !jicNoAi,
   })
 
   // Fetch Wikipedia options and current state
@@ -204,10 +208,11 @@ export default function EasySetupWizard(props: {
   // skipped on both forward and back nav.
   const isAiInSetup = useMemo(
     () =>
-      selectedServices.includes(SERVICE_NAMES.OLLAMA) ||
-      installedServices.some((s) => s.service_name === SERVICE_NAMES.OLLAMA) ||
-      remoteOllamaEnabled,
-    [selectedServices, installedServices, remoteOllamaEnabled]
+      !jicNoAi &&
+      (selectedServices.includes(SERVICE_NAMES.OLLAMA) ||
+        installedServices.some((s) => s.service_name === SERVICE_NAMES.OLLAMA) ||
+        remoteOllamaEnabled),
+    [jicNoAi, selectedServices, installedServices, remoteOllamaEnabled]
   )
 
   // Ordered list of the steps actually shown to THIS user. Creator Packs (4) and

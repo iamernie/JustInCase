@@ -28,6 +28,9 @@ export default await Env.create(new URL('../', import.meta.url), {
   */
   NOMAD_STORAGE_PATH: Env.schema.string.optional(),
 
+  // JustInCase: when true, the AI Assistant (Ollama/Qdrant) is never seeded and its UI entry points stay hidden.
+  JIC_NO_AI: Env.schema.boolean.optional(),
+
   /*
   |----------------------------------------------------------
   | Variables for configuring session package

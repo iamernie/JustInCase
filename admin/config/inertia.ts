@@ -1,5 +1,6 @@
 import KVStore from '#models/kv_store'
 import { SystemService } from '#services/system_service'
+import env from '#start/env'
 import { defineConfig } from '@adonisjs/inertia'
 import type { InferSharedProps } from '@adonisjs/inertia/types'
 
@@ -21,6 +22,8 @@ const inertiaConfig = defineConfig({
   sharedData: {
     appVersion: () => SystemService.getAppVersion(),
     environment: process.env.NODE_ENV || 'production',
+    // JustInCase: hides AI entry points (setup wizard card, AI benchmark) when JIC_NO_AI=true
+    jicNoAi: env.get('JIC_NO_AI', false),
     aiAssistantName: async () => {
       const now = Date.now()
       if (_assistantNameCache && now < _assistantNameCache.expiresAt) {

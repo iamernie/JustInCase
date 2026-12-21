@@ -601,8 +601,15 @@ export default class ServiceSeeder extends BaseSeeder {
     ])
     const existingServiceMap = new Map(existingServices.map((s) => [s.service_name, s]))
 
+    // JustInCase: never insert the AI rows when JIC_NO_AI=true, and never insert Translate
+    // (amd64-only Bergamot image) on a non-x64 host such as the Pi 4.
+    const jicSkipped = new Set<string>([
+      ...(env.get('JIC_NO_AI', false) ? [SERVICE_NAMES.OLLAMA, SERVICE_NAMES.QDRANT] : []),
+      ...(process.arch !== 'x64' ? [SERVICE_NAMES.TRANSLATE] : []),
+    ])
     const newServices = ServiceSeeder.DEFAULT_SERVICES.filter(
-      (service) => !existingServiceMap.has(service.service_name)
+      (service) =>
+        !existingServiceMap.has(service.service_name) && !jicSkipped.has(service.service_name)
     )
 
     if (newServices.length > 0) {

@@ -30,10 +30,13 @@ GREEN='\033[1;32m' # Light Green.
 
 WHIPTAIL_TITLE="Project NOMAD Installation"
 NOMAD_DIR="/opt/project-nomad"
-MANAGEMENT_COMPOSE_FILE_URL="https://raw.githubusercontent.com/Crosstalk-Solutions/project-nomad/refs/heads/main/install/management_compose.yaml"
-START_SCRIPT_URL="https://raw.githubusercontent.com/Crosstalk-Solutions/project-nomad/refs/heads/main/install/start_nomad.sh"
-STOP_SCRIPT_URL="https://raw.githubusercontent.com/Crosstalk-Solutions/project-nomad/refs/heads/main/install/stop_nomad.sh"
-UPDATE_SCRIPT_URL="https://raw.githubusercontent.com/Crosstalk-Solutions/project-nomad/refs/heads/main/install/update_nomad.sh"
+# JustInCase: the repo is private, so the install/ directory ships alongside this script and the
+# compose file + helper scripts are copied from it instead of downloaded from raw URLs.
+INSTALL_SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+MANAGEMENT_COMPOSE_FILE_SRC="${INSTALL_SRC_DIR}/management_compose.yaml"
+START_SCRIPT_SRC="${INSTALL_SRC_DIR}/start_nomad.sh"
+STOP_SCRIPT_SRC="${INSTALL_SRC_DIR}/stop_nomad.sh"
+UPDATE_SCRIPT_SRC="${INSTALL_SRC_DIR}/update_nomad.sh"
 script_option_debug='true'
 accepted_terms='false'
 local_ip_address=''
@@ -103,19 +106,33 @@ check_is_debian_based() {
     echo -e "${GREEN}#${RESET} This script is running on a Debian-based system.\\n"
 }
 
-check_is_x86_64() {
+check_is_aarch64() {
   local arch
   arch="$(uname -m)"
-  if [[ "${arch}" != "x86_64" && "${arch}" != "amd64" ]]; then
-    echo -e "${YELLOW}#${RESET} WARNING: Detected architecture '${arch}'. NOMAD officially supports x86_64 only.\\n"
-    echo -e "${YELLOW}#${RESET} ARM64/aarch64 support is tracked in PR #419 and is not yet ready.\\n"
-    echo -e "${YELLOW}#${RESET} Continuing on an unsupported architecture will likely fail and may leave\\n"
-    echo -e "${YELLOW}#${RESET} partial Docker images and files behind that you'll need to clean up manually.\\n"
-    echo -e "${YELLOW}#${RESET} Continuing in 10 seconds... press Ctrl+C now to abort.\\n"
-    sleep 10
-    return
+  if [[ "${arch}" != "aarch64" && "${arch}" != "arm64" ]]; then
+    header_red
+    echo -e "${RED}#${RESET} Detected architecture '${arch}'. JustInCase targets the Raspberry Pi 4 (aarch64) only.\\n"
+    echo -e "${RED}#${RESET} Install a 64-bit OS (e.g. Raspberry Pi OS Lite 64-bit) and try again."
+    exit 1
+  fi
+  # A 64-bit kernel can run a 32-bit (armhf) userland; Docker would then pull the wrong images.
+  if command -v dpkg &> /dev/null && [[ "$(dpkg --print-architecture)" != "arm64" ]]; then
+    header_red
+    echo -e "${RED}#${RESET} Kernel is ${arch} but the userland is '$(dpkg --print-architecture)'. JustInCase needs a 64-bit (arm64) OS image."
+    exit 1
   fi
   echo -e "${GREEN}#${RESET} Architecture check passed (${arch}).\\n"
+}
+
+check_bundled_files() {
+  local f
+  for f in "$MANAGEMENT_COMPOSE_FILE_SRC" "$START_SCRIPT_SRC" "$STOP_SCRIPT_SRC" "$UPDATE_SCRIPT_SRC"; do
+    if [[ ! -f "$f" ]]; then
+      echo -e "${RED}#${RESET} Missing bundled file: ${f}"
+      echo -e "${RED}#${RESET} Run this installer from inside the repo's install/ directory (it ships alongside the script)."
+      exit 1
+    fi
+  done
 }
 
 ensure_dependencies_installed() {
@@ -244,131 +261,6 @@ check_docker_compose() {
   fi
 }
 
-setup_nvidia_container_toolkit() {
-  # This function attempts to set up NVIDIA GPU support but is non-blocking
-  # Any failures will result in warnings but will NOT stop the installation process
-  
-  echo -e "${YELLOW}#${RESET} Checking for NVIDIA GPU...\\n"
-  
-  # Safely detect NVIDIA GPU
-  local has_nvidia_gpu=false
-  if command -v lspci &> /dev/null; then
-    if lspci 2>/dev/null | grep -i nvidia &> /dev/null; then
-      has_nvidia_gpu=true
-      echo -e "${GREEN}#${RESET} NVIDIA GPU detected.\\n"
-    fi
-  fi
-  
-  # Also check for nvidia-smi
-  if ! $has_nvidia_gpu && command -v nvidia-smi &> /dev/null; then
-    if nvidia-smi &> /dev/null; then
-      has_nvidia_gpu=true
-      echo -e "${GREEN}#${RESET} NVIDIA GPU detected via nvidia-smi.\\n"
-    fi
-  fi
-  
-  if ! $has_nvidia_gpu; then
-    echo -e "${YELLOW}#${RESET} No NVIDIA GPU detected. Skipping NVIDIA container toolkit installation.\\n"
-    return 0
-  fi
-  
-  # Check if nvidia-container-toolkit is already installed
-  if command -v nvidia-ctk &> /dev/null; then
-    echo -e "${GREEN}#${RESET} NVIDIA container toolkit is already installed.\\n"
-    return 0
-  fi
-  
-  echo -e "${YELLOW}#${RESET} Installing NVIDIA container toolkit...\\n"
-  
-  # Install dependencies per https://docs.ollama.com/docker - wrapped in error handling
-  if ! curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey 2>/dev/null | sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg 2>/dev/null; then
-    echo -e "${YELLOW}#${RESET} Warning: Failed to add NVIDIA container toolkit GPG key. Continuing anyway...\\n"
-    return 0
-  fi
-  
-  if ! curl -fsSL https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list 2>/dev/null \
-      | sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' \
-      | sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list > /dev/null 2>&1; then
-    echo -e "${YELLOW}#${RESET} Warning: Failed to add NVIDIA container toolkit repository. Continuing anyway...\\n"
-    return 0
-  fi
-  
-  if ! sudo apt-get update 2>/dev/null; then
-    echo -e "${YELLOW}#${RESET} Warning: Failed to update package list. Continuing anyway...\\n"
-    return 0
-  fi
-  
-  if ! sudo apt-get install -y nvidia-container-toolkit 2>/dev/null; then
-    echo -e "${YELLOW}#${RESET} Warning: Failed to install NVIDIA container toolkit. Continuing anyway...\\n"
-    return 0
-  fi
-  
-  echo -e "${GREEN}#${RESET} NVIDIA container toolkit installed successfully.\\n"
-  
-  # Configure Docker to use NVIDIA runtime
-  echo -e "${YELLOW}#${RESET} Configuring Docker to use NVIDIA runtime...\\n"
-  
-  if ! sudo nvidia-ctk runtime configure --runtime=docker 2>/dev/null; then
-    echo -e "${YELLOW}#${RESET} nvidia-ctk configure failed, attempting manual configuration...\\n"
-    
-    # Fallback: Manually configure daemon.json
-    local daemon_json="/etc/docker/daemon.json"
-    local config_success=false
-    
-    if [[ -f "$daemon_json" ]]; then
-      # Backup existing config (best effort)
-      sudo cp "$daemon_json" "${daemon_json}.backup" 2>/dev/null || true
-      
-      # Check if nvidia runtime already exists
-      if ! grep -q '"nvidia"' "$daemon_json" 2>/dev/null; then
-        # Add nvidia runtime to existing config using jq if available
-        if command -v jq &> /dev/null; then
-          if sudo jq '. + {"runtimes": {"nvidia": {"path": "nvidia-container-runtime", "runtimeArgs": []}}}' "$daemon_json" > /tmp/daemon.json.tmp 2>/dev/null; then
-            if sudo mv /tmp/daemon.json.tmp "$daemon_json" 2>/dev/null; then
-              config_success=true
-            fi
-          fi
-          # Clean up temp file if move failed
-          sudo rm -f /tmp/daemon.json.tmp 2>/dev/null || true
-        else
-          echo -e "${YELLOW}#${RESET} jq not available, skipping manual daemon.json configuration...\\n"
-        fi
-      else
-        config_success=true  # Already configured
-      fi
-    else
-      # Create new daemon.json with nvidia runtime (best effort)
-      if echo '{"runtimes":{"nvidia":{"path":"nvidia-container-runtime","runtimeArgs":[]}}}' | sudo tee "$daemon_json" > /dev/null 2>&1; then
-        config_success=true
-      fi
-    fi
-    
-    if ! $config_success; then
-      echo -e "${YELLOW}#${RESET} Manual daemon.json configuration unsuccessful. GPU support may require manual setup.\\n"
-    fi
-  fi
-  
-  # Restart Docker service
-  echo -e "${YELLOW}#${RESET} Restarting Docker service...\\n"
-  if ! sudo systemctl restart docker 2>/dev/null; then
-    echo -e "${YELLOW}#${RESET} Warning: Failed to restart Docker service. You may need to restart it manually.\\n"
-    return 0
-  fi
-  
-  # Verify NVIDIA runtime is available
-  echo -e "${YELLOW}#${RESET} Verifying NVIDIA runtime configuration...\\n"
-  sleep 2  # Give Docker a moment to fully restart
-  
-  if docker info 2>/dev/null | grep -q "nvidia"; then
-    echo -e "${GREEN}#${RESET} NVIDIA runtime successfully configured and verified.\\n"
-  else
-    echo -e "${YELLOW}#${RESET} Warning: NVIDIA runtime not detected in Docker info. GPU acceleration may not work.\\n"
-    echo -e "${YELLOW}#${RESET} You may need to manually configure /etc/docker/daemon.json and restart Docker.\\n"
-  fi
-  
-  echo -e "${GREEN}#${RESET} NVIDIA container toolkit configuration completed.\\n"
-}
-
 get_install_confirmation(){
   echo -e "${YELLOW}#${RESET} This script will install Project NOMAD and its dependencies on your machine."
   echo -e "${YELLOW}#${RESET} If you already have Project NOMAD installed with customized config or data, please be aware that running this installation script may overwrite existing files and configurations. It is highly recommended to back up any important data/configs before proceeding."
@@ -431,13 +323,13 @@ download_management_compose_file() {
   echo -e "${YELLOW}#${RESET} Downloading docker-compose file for management...\\n"
   if [[ -n "$source_file" ]]; then
     # Redirection rather than cp so the file keeps the umask-derived mode that
-    # the curl path below produces; cp would copy the temp file's 0600 instead.
+    # the bundled-copy path below produces; cp would copy the temp file's 0600 instead.
     if ! cat "$source_file" > "$compose_file_path"; then
       echo -e "${RED}#${RESET} Failed to copy the preflighted docker compose file."
       exit 1
     fi
-  elif ! curl -fsSL "$MANAGEMENT_COMPOSE_FILE_URL" -o "$compose_file_path"; then
-    echo -e "${RED}#${RESET} Failed to download the docker compose file. Please check the URL and try again."
+  elif ! cat "$MANAGEMENT_COMPOSE_FILE_SRC" > "$compose_file_path"; then
+    echo -e "${RED}#${RESET} Failed to copy the bundled docker compose file from ${MANAGEMENT_COMPOSE_FILE_SRC}."
     exit 1
   fi
   echo -e "${GREEN}#${RESET} Docker compose file downloaded successfully to $compose_file_path.\\n"
@@ -473,20 +365,20 @@ download_helper_scripts() {
   local update_script_path="${NOMAD_DIR}/update_nomad.sh"
 
   echo -e "${YELLOW}#${RESET} Downloading helper scripts...\\n"
-  if ! curl -fsSL --retry 5 --retry-delay 3 "$START_SCRIPT_URL" -o "$start_script_path"; then
-    echo -e "${RED}#${RESET} Failed to download the start script. Please check the URL and try again."
+  if ! cp "$START_SCRIPT_SRC" "$start_script_path"; then
+    echo -e "${RED}#${RESET} Failed to copy the bundled start script from ${START_SCRIPT_SRC}."
     exit 1
   fi
   chmod +x "$start_script_path"
 
-  if ! curl -fsSL --retry 5 --retry-delay 3 "$STOP_SCRIPT_URL" -o "$stop_script_path"; then
-    echo -e "${RED}#${RESET} Failed to download the stop script. Please check the URL and try again."
+  if ! cp "$STOP_SCRIPT_SRC" "$stop_script_path"; then
+    echo -e "${RED}#${RESET} Failed to copy the bundled stop script from ${STOP_SCRIPT_SRC}."
     exit 1
   fi
   chmod +x "$stop_script_path"
 
-  if ! curl -fsSL --retry 5 --retry-delay 3 "$UPDATE_SCRIPT_URL" -o "$update_script_path"; then
-    echo -e "${RED}#${RESET} Failed to download the update script. Please check the URL and try again."
+  if ! cp "$UPDATE_SCRIPT_SRC" "$update_script_path"; then
+    echo -e "${RED}#${RESET} Failed to copy the bundled update script from ${UPDATE_SCRIPT_SRC}."
     exit 1
   fi
   chmod +x "$update_script_path"
@@ -624,121 +516,6 @@ cleanup_preflight_compose_file() {
   fi
 }
 
-verify_gpu_setup() {
-  # This function only displays GPU setup status and is completely non-blocking
-  # It never exits or returns error codes - purely informational
-  
-  echo -e "\\n${YELLOW}#${RESET} GPU Setup Verification\\n"
-  echo -e "${YELLOW}===========================================${RESET}\\n"
-  
-  # Check if NVIDIA GPU is present
-  if command -v nvidia-smi &> /dev/null; then
-    echo -e "${GREEN}✓${RESET} NVIDIA GPU detected:"
-    nvidia-smi --query-gpu=name,memory.total --format=csv,noheader 2>/dev/null | while read -r line; do
-      echo -e "  ${WHITE_R}$line${RESET}"
-    done
-    echo ""
-  else
-    echo -e "${YELLOW}○${RESET} No NVIDIA GPU detected (nvidia-smi not available)\\n"
-  fi
-  
-  # Check if NVIDIA Container Toolkit is installed
-  if command -v nvidia-ctk &> /dev/null; then
-    echo -e "${GREEN}✓${RESET} NVIDIA Container Toolkit installed: $(nvidia-ctk --version 2>/dev/null | head -n1)\\n"
-  else
-    echo -e "${YELLOW}○${RESET} NVIDIA Container Toolkit not installed\\n"
-  fi
-  
-  # Check if Docker has NVIDIA runtime
-  if docker info 2>/dev/null | grep -q "nvidia"; then
-    echo -e "${GREEN}✓${RESET} Docker NVIDIA runtime configured\\n"
-  else
-    echo -e "${YELLOW}○${RESET} Docker NVIDIA runtime not detected\\n"
-  fi
-  
-  # Check for AMD GPU — restrict to display controller classes to avoid false positives
-  # from AMD CPU host bridges, PCI bridges, and chipset devices.
-  local has_amd_gpu='false'
-  local amd_gfx_version=''
-  if command -v lspci &> /dev/null; then
-    if lspci 2>/dev/null | grep -iE "VGA|3D controller|Display" | grep -iE "amd|radeon" &> /dev/null; then
-      has_amd_gpu='true'
-      echo -e "${GREEN}✓${RESET} AMD GPU detected — ROCm acceleration will be configured automatically when AI Assistant is installed.\\n"
-
-      # Map AMD codename → gfx version so the admin can pick the right HSA_OVERRIDE_GFX_VERSION.
-      # gfx1030/1100/1101/1102 are on AMD's official ROCm allowlist and need NO override —
-      # forcing one (e.g. 11.0.0) breaks GPU discovery on these. Other variants do need it.
-      local amd_devices
-      amd_devices=$(lspci -vmm 2>/dev/null | awk -F'\t' '/^Class:.*(VGA|3D|Display)/{c=1} c && /^Device:/{print $2; c=0}')
-      if echo "${amd_devices}" | grep -iq 'Navi 21'; then
-        amd_gfx_version='gfx1030'
-      elif echo "${amd_devices}" | grep -iq 'Navi 22'; then
-        amd_gfx_version='gfx1031'
-      elif echo "${amd_devices}" | grep -iq 'Navi 23'; then
-        amd_gfx_version='gfx1032'
-      elif echo "${amd_devices}" | grep -iq 'Navi 24'; then
-        amd_gfx_version='gfx1034'
-      elif echo "${amd_devices}" | grep -iq 'Rembrandt'; then
-        amd_gfx_version='gfx1035'
-      elif echo "${amd_devices}" | grep -iEq 'Phoenix[0-9]?|Hawk ?Point ?[0-9]?|Radeon (780M|760M)'; then
-        # Phoenix (Ryzen 7040) / Hawk Point (Ryzen 8040) — 780M & 760M are both gfx1103.
-        # lspci device strings vary (Phoenix1/Phoenix2/Phoenix3, "Hawk Point", "HawkPoint1", or the bare
-        # "Radeon 780M Graphics" marketing name), so match all of them or the marker goes
-        # missing and the 780M silently drops to CPU. Kept before the Strix branches so a
-        # "Radeon 780M" string can't be miscaught. See gfx1103 regression.
-        amd_gfx_version='gfx1103'
-      elif echo "${amd_devices}" | grep -iEq 'Strix Halo'; then
-        amd_gfx_version='gfx1151'
-      elif echo "${amd_devices}" | grep -iEq 'Strix( Point)?'; then
-        amd_gfx_version='gfx1150'
-      elif echo "${amd_devices}" | grep -iq 'Navi 31'; then
-        amd_gfx_version='gfx1100'
-      elif echo "${amd_devices}" | grep -iq 'Navi 32'; then
-        amd_gfx_version='gfx1101'
-      elif echo "${amd_devices}" | grep -iq 'Navi 33'; then
-        amd_gfx_version='gfx1102'
-      fi
-    fi
-  fi
-
-  # Write detected GPU type to a marker file the admin container can read. The admin
-  # container lacks lspci and AMD GPUs don't register a Docker runtime, so this is the
-  # only reliable way for the admin to know an AMD GPU is present at install time.
-  local gpu_marker_path="${NOMAD_DIR}/storage/.nomad-gpu-type"
-  if command -v nvidia-smi &> /dev/null; then
-    echo 'nvidia' | sudo tee "${gpu_marker_path}" > /dev/null 2>&1 || true
-  elif [[ "${has_amd_gpu}" == 'true' ]]; then
-    echo 'amd' | sudo tee "${gpu_marker_path}" > /dev/null 2>&1 || true
-  else
-    sudo rm -f "${gpu_marker_path}" 2>/dev/null || true
-  fi
-
-  # Companion marker used by the admin to pick the right HSA_OVERRIDE_GFX_VERSION for
-  # the detected card. Absence of this file means "unknown gfx" — the admin falls back
-  # to its built-in default. Always rewrite (or remove) on install to keep state fresh.
-  local amd_gfx_marker_path="${NOMAD_DIR}/storage/.nomad-amd-gfx"
-  if [[ -n "${amd_gfx_version}" ]]; then
-    echo "${amd_gfx_version}" | sudo tee "${amd_gfx_marker_path}" > /dev/null 2>&1 || true
-  else
-    sudo rm -f "${amd_gfx_marker_path}" 2>/dev/null || true
-  fi
-
-  echo -e "${YELLOW}===========================================${RESET}\\n"
-
-  # Summary
-  if command -v nvidia-smi &> /dev/null && docker info 2>/dev/null | grep -q "nvidia"; then
-    echo -e "${GREEN}#${RESET} GPU acceleration is properly configured! The AI Assistant will use your GPU.\\n"
-  elif [[ "${has_amd_gpu}" == 'true' ]]; then
-    echo -e "${GREEN}#${RESET} GPU acceleration will be enabled (AMD/ROCm) when AI Assistant is installed from the dashboard.\\n"
-  else
-    echo -e "${YELLOW}#${RESET} GPU acceleration not detected. The AI Assistant will run in CPU-only mode.\\n"
-    if command -v nvidia-smi &> /dev/null && ! docker info 2>/dev/null | grep -q "nvidia"; then
-      echo -e "${YELLOW}#${RESET} Tip: Your GPU is detected but Docker runtime is not configured.\\n"
-      echo -e "${YELLOW}#${RESET} Try restarting Docker: ${WHITE_R}sudo systemctl restart docker${RESET}\\n"
-    fi
-  fi
-}
-
 success_message() {
   echo -e "${GREEN}#${RESET} Project NOMAD installation completed successfully!\\n"
   echo -e "${GREEN}#${RESET} Installation files are located at /opt/project-nomad\\n\n"
@@ -756,9 +533,10 @@ success_message() {
 main() {
   # Pre-flight checks
   check_is_debian_based
-  check_is_x86_64
+  check_is_aarch64
   check_is_bash
   check_has_sudo
+  check_bundled_files
   ensure_dependencies_installed
   check_is_debug_mode
 
@@ -768,13 +546,12 @@ main() {
   accept_terms
   ensure_docker_installed
   check_docker_compose
-  setup_nvidia_container_toolkit
   get_local_ip
 
   preflight_compose_file=$(mktemp)
   trap cleanup_preflight_compose_file EXIT
-  if ! curl -fsSL "$MANAGEMENT_COMPOSE_FILE_URL" -o "$preflight_compose_file"; then
-    echo -e "${RED}#${RESET} Failed to download the management compose file for host preflight checks."
+  if ! cat "$MANAGEMENT_COMPOSE_FILE_SRC" > "$preflight_compose_file"; then
+    echo -e "${RED}#${RESET} Failed to read the bundled management compose file for host preflight checks."
     exit 1
   fi
   run_host_preflight "$preflight_compose_file"
@@ -783,7 +560,6 @@ main() {
   download_helper_scripts
   download_management_compose_file "$preflight_compose_file"
   start_management_containers
-  verify_gpu_setup
   success_message
 }
 

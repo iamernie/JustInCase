@@ -1,11 +1,19 @@
 name: Build Primary Docker Image
 
+# JustInCase fork: builds the admin image for linux/amd64 + linux/arm64 (Raspberry Pi 4)
+# and publishes it to ghcr.io/iamernie/justincase.
+#   - push to main      -> :main and :sha-<short>   (compose pins :main)
+#   - workflow_dispatch -> :<version>, :v<version> (+ :latest if requested), as upstream does
+# No tag-push trigger on purpose: re-pushing upstream's inherited v* tags must not start builds.
+
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       version:
-        description: 'Semantic version to label the Docker image under (no "v" prefix, e.g. "1.2.3")'
-        required: true
+        description: 'Semantic version to label the Docker image under (no "v" prefix, e.g. "1.2.3"). Leave empty to use the root package.json version.'
+        required: false
         type: string
       tag_latest:
         description: 'Also tag this image as :latest? (Keep false for RC and beta releases)'
@@ -13,20 +21,16 @@ on:
         type: boolean
         default: false
 
+concurrency:
+  group: build-primary-image-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/iamernie/justincase
+
 jobs:
-  check_authorization:
-    name: Check authorization to publish new Docker image
-    runs-on: ubuntu-latest
-    outputs:
-      isAuthorized: ${{ steps.check-auth.outputs.is_authorized }}
-    steps:
-      - name: check-auth
-        id: check-auth
-        run: echo "is_authorized=${{ contains(secrets.DEPLOYMENT_AUTHORIZED_USERS, github.triggering_actor) }}" >> $GITHUB_OUTPUT      
   build:
-    name: Build Docker image
-    needs: check_authorization
-    if: needs.check_authorization.outputs.isAuthorized == 'true'
+    name: Build Docker image (amd64 + arm64)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -34,22 +38,47 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+      - name: Resolve version
+        id: version
+        run: |
+          v="${{ inputs.version }}"
+          if [[ -z "$v" ]]; then v="$(jq -r .version package.json)"; fi
+          echo "version=${v}" >> "$GITHUB_OUTPUT"
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=ref,event=branch
+            type=sha,format=short
+            type=raw,value=${{ steps.version.outputs.version }},enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=v${{ steps.version.outputs.version }},enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=latest,enable=${{ github.event_name == 'workflow_dispatch' && inputs.tag_latest }}
+          flavor: |
+            latest=false
       - name: Build and push
         uses: docker/build-push-action@v7
         with:
+          context: .
+          platforms: linux/amd64,linux/arm64
           push: true
-          tags: |
-            ghcr.io/crosstalk-solutions/project-nomad:${{ inputs.version }}
-            ghcr.io/crosstalk-solutions/project-nomad:v${{ inputs.version }}
-            ${{ inputs.tag_latest && 'ghcr.io/crosstalk-solutions/project-nomad:latest' || '' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           build-args: |
-            VERSION=${{ inputs.version }}
-            BUILD_DATE=${{ github.event.workflow_run.created_at }}
+            VERSION=${{ steps.version.outputs.version }}
+            BUILD_DATE=${{ github.event.head_commit.timestamp }}
             VCS_REF=${{ github.sha }}
             CREATOR_PACKS_APP_KEY=${{ secrets.CREATOR_PACKS_APP_KEY }}
