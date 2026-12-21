@@ -284,6 +284,8 @@ export default class ServiceSeeder extends BaseSeeder {
             `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/media:/folder/media`,
             `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/kb_uploads:/folder/kb_uploads`,
             `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/zim:/folder/zim`,
+            // Sync Vault copies, read-only: an edit here would be undone by the next sync.
+            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/vault:/folder/vault:ro`,
           ],
         },
         ExposedPorts: { '80/tcp': {} },
