@@ -721,7 +721,7 @@ export class ZimService {
       logger.error(`[ZimService] Failed to update WikipediaSelection for ${filename}:`, error)
     }
 
-    const ollamaUrl = await this.dockerService.getServiceURL('nomad_ollama')
+    const ollamaUrl = await this.dockerService.getServiceURL('justincase_ollama')
     if (ollamaUrl) {
       // Respect the global ingest policy, same as the post-download path (PR #919).
       // This used to dispatch unconditionally, so a user who deliberately chose

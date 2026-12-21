@@ -129,7 +129,7 @@ const SYSBENCH_IMAGE =
 const SYSBENCH_DIGEST = 'sha256:1f08e527f5d440135de9bd49006a2c13342cb1e483c59a53774e2db35e8e13f0'
 
 
-const SYSBENCH_CONTAINER_NAME = 'nomad_benchmark_sysbench'
+const SYSBENCH_CONTAINER_NAME = 'justincase_benchmark_sysbench'
 
 // Reference model for AI benchmark. v2 uses an 8B (was llama3.2:1b): a 1B is so
 // light it runs overhead-bound on any GPU (~240 tok/s), saturating the score and
