@@ -508,6 +508,260 @@ else
 fi
 
 ###################################################################################################
+# USB controller safety: dead-controller detection + pre-format firmware check. Fake dmesg,
+# journalctl and rpi-eeprom-update binaries on PATH; sudo runs its command directly; no real
+# firmware operation, no network.
+###################################################################################################
+usb_tmp=$(mktemp -d)
+fake_bin="${usb_tmp}/bin"
+mkdir -p "$fake_bin"
+# dmesg / journalctl: print $FAKE_DMESG / $FAKE_JOURNAL, or fail when unset; log each call.
+for tool in dmesg journalctl; do
+  var="FAKE_$(tr '[:lower:]' '[:upper:]' <<< "${tool/journalctl/journal}")"
+  cat > "${fake_bin}/${tool}" <<EOF
+#!/bin/bash
+echo "${tool} \$*" >> "\${FAKE_CALL_LOG:-/dev/null}"
+[[ -n "\${${var}:-}" && -f "\${${var}}" ]] || exit 1
+cat "\${${var}}"
+EOF
+done
+# rpi-eeprom-update: check mode reports $FAKE_EEPROM_STATE (real wording and exit codes: 0 up to
+# date, 1 update required, 2 failure); -a "stages" with exit $FAKE_EEPROM_STAGE_RC.
+cat > "${fake_bin}/rpi-eeprom-update" <<'EOF'
+#!/bin/bash
+echo "rpi-eeprom-update $*" >> "${FAKE_CALL_LOG:-/dev/null}"
+if [[ "${1:-}" == -a ]]; then
+  [[ "${FAKE_EEPROM_STAGE_RC:-0}" == 0 ]] && echo "EEPROM updates pending. Please reboot to apply the update."
+  exit "${FAKE_EEPROM_STAGE_RC:-0}"
+fi
+case "${FAKE_EEPROM_STATE:-}" in
+  current)   printf 'BOOTLOADER: up to date\n   CURRENT: Thu  3 Oct 2024\n    LATEST: Thu  3 Oct 2024\n  VL805_FW: Using bootloader EEPROM\n     VL805: up to date\n'; exit 0 ;;
+  available) printf '*** UPDATE AVAILABLE ***\n\nRun "sudo rpi-eeprom-update -a" to install this update now.\n\nBOOTLOADER: update available\n   CURRENT: Thu  3 Sep 2020\n    LATEST: Thu  3 Oct 2024\n'; exit 1 ;;
+  pending)   printf '*** UPDATE PENDING ***\nBOOTLOADER: update available\nEEPROM updates pending. Please reboot to apply the update.\n'; exit 1 ;;
+  *)         echo 'rpi-eeprom-update: failed to read the bootloader EEPROM' >&2; exit 2 ;;
+esac
+EOF
+chmod +x "${fake_bin}"/*
+export FAKE_CALL_LOG="${usb_tmp}/calls.log"
+
+crash_log="${usb_tmp}/crash.log"
+cat > "$crash_log" <<'LOG'
+[    2.101234] xhci_hcd 0000:01:00.0: xHCI Host Controller
+[    2.345678] usb 2-1: new SuperSpeed USB device number 2 using xhci_hcd
+[    3.000001] ohci-platform fe9c0000.usb: HC died; cleaning up
+[  812.111111] xhci_hcd 0000:01:00.0: WARNING: Host System Error
+[  812.222222] xhci_hcd 0000:01:00.0: xHCI host controller not responding, assume dead
+[  812.333333] xhci_hcd 0000:01:00.0: HC died; cleaning up
+[  812.444444] sd 0:0:0:0: [sda] tag#0 UNKNOWN(0x2003) Result: hostbyte=0x01 driverbyte=DRIVER_OK
+LOG
+clean_log="${usb_tmp}/clean.log"
+grep -v -e 'Host System Error' -e 'not responding' -e 'xhci_hcd.*HC died' "$crash_log" > "$clean_log"
+journal_crash_log="${usb_tmp}/journal.log"
+printf 'Dec 20 22:14:03 jic kernel: xhci_hcd 0000:01:00.0: HC died; cleaning up\n' > "$journal_crash_log"
+
+expected_crash=$'xhci_hcd 0000:01:00.0: WARNING: Host System Error\nxhci_hcd 0000:01:00.0: xHCI host controller not responding, assume dead\nxhci_hcd 0000:01:00.0: HC died; cleaning up'
+if [[ "$(xhci_crash_lines < "$crash_log")" == "$expected_crash" ]] &&
+   [[ -z "$(xhci_crash_lines < "$clean_log")" ]] &&
+   [[ "$(cat "$crash_log" "$journal_crash_log" | xhci_crash_lines | grep -c 'HC died')" == 1 ]]; then
+  pass "xHCI crash signatures are found (non-xHCI 'HC died' ignored, dmesg/journal copies deduplicated)"
+else
+  fail "xHCI crash signatures are found (non-xHCI 'HC died' ignored, dmesg/journal copies deduplicated)"
+  xhci_crash_lines < "$crash_log"
+fi
+
+# usb_child "<setup>" runs check_usb_controller_alive in a child bash with the fake PATH.
+USB_CHILD='source "$1"; sudo() { "$@"; }; PATH="$2:$PATH"; eval "$3"; check_usb_controller_alive; echo CONTINUED'
+usb_child() {
+  : > "$FAKE_CALL_LOG"
+  bash -c "$USB_CHILD" _ "$INSTALLER" "$fake_bin" "$1" > "${usb_tmp}/out" 2>&1
+}
+
+if ! usb_child "is_raspberry_pi() { return 0; }; export FAKE_DMESG='$crash_log'" &&
+   ! grep -q CONTINUED "${usb_tmp}/out" &&
+   grep -Fq "USB 3 controller (VL805, xHCI) has crashed during this boot" "${usb_tmp}/out" &&
+   grep -Fq "xhci_hcd 0000:01:00.0: HC died; cleaning up" "${usb_tmp}/out" &&
+   grep -Fq "stays dead until the Pi reboots" "${usb_tmp}/out" &&
+   grep -Fq "1. Reboot: sudo reboot" "${usb_tmp}/out" &&
+   grep -Fq "2. Re-run the installer: sudo bash install_nomad.sh" "${usb_tmp}/out" &&
+   grep -Fq "sudo rpi-eeprom-update -a" "${usb_tmp}/out"; then
+  pass "dead controller in this boot's kernel log: stops with reboot / re-run / firmware recovery steps"
+else
+  fail "dead controller in this boot's kernel log: stops with reboot / re-run / firmware recovery steps"
+  cat "${usb_tmp}/out"
+fi
+if ! usb_child "is_raspberry_pi() { return 0; }; export FAKE_JOURNAL='$journal_crash_log'" &&
+   grep -Fq "has crashed during this boot" "${usb_tmp}/out"; then
+  pass "dead controller is found in the journal when dmesg is unreadable"
+else
+  fail "dead controller is found in the journal when dmesg is unreadable"
+  cat "${usb_tmp}/out"
+fi
+if usb_child "is_raspberry_pi() { return 0; }; export FAKE_DMESG='$clean_log'" &&
+   grep -q CONTINUED "${usb_tmp}/out" && grep -Fq "USB controller check passed" "${usb_tmp}/out"; then
+  pass "healthy controller: the check passes and the install continues"
+else
+  fail "healthy controller: the check passes and the install continues"
+  cat "${usb_tmp}/out"
+fi
+if usb_child "is_raspberry_pi() { return 0; }" &&
+   grep -q CONTINUED "${usb_tmp}/out" && grep -Fq "Could not read the kernel log" "${usb_tmp}/out"; then
+  pass "unreadable kernel log: says so and continues"
+else
+  fail "unreadable kernel log: says so and continues"
+  cat "${usb_tmp}/out"
+fi
+if usb_child "is_raspberry_pi() { return 1; }; export FAKE_DMESG='$crash_log'" &&
+   [[ "$(cat "${usb_tmp}/out")" == CONTINUED && ! -s "$FAKE_CALL_LOG" ]]; then
+  pass "dead-controller check is silent and reads nothing on non-Pi hardware"
+else
+  fail "dead-controller check is silent and reads nothing on non-Pi hardware"
+  cat "${usb_tmp}/out"
+fi
+
+main_body="$(sed -n '/^main() {/,/^}/p' "$INSTALLER")"
+alive_in_main=$(grep -n '^[[:space:]]*check_usb_controller_alive$' <<< "$main_body" | head -n 1 | cut -d: -f1)
+banner_in_main=$(grep -n '^[[:space:]]*banner$' <<< "$main_body" | cut -d: -f1)
+drive_in_main=$(grep -n '^[[:space:]]*setup_data_drive$' <<< "$main_body" | cut -d: -f1)
+if [[ -n "$alive_in_main" && -n "$banner_in_main" && -n "$drive_in_main" ]] &&
+   (( alive_in_main < banner_in_main && alive_in_main < drive_in_main )); then
+  pass "dead-controller check runs with the pre-flight checks, before any question or the drive step"
+else
+  fail "dead-controller check runs with the pre-flight checks, before any question or the drive step"
+fi
+
+# eeprom status classification (shared by the pre-format check and the Pi-prep update step).
+if [[ "$(printf 'BOOTLOADER: up to date\n' | eeprom_state_from_output 0)" == current ]] &&
+   [[ "$(printf '*** UPDATE AVAILABLE ***\nBOOTLOADER: update available\n' | eeprom_state_from_output 1)" == available ]] &&
+   [[ "$(printf 'BOOTLOADER: up to date\n     VL805: update available\n' | eeprom_state_from_output 1)" == available ]] &&
+   [[ "$(printf 'EEPROM updates pending. Please reboot to apply the update.\nBOOTLOADER: update available\n' | eeprom_state_from_output 1)" == pending ]] &&
+   [[ "$(printf 'BOOTLOADER: up to date\n' | eeprom_state_from_output 2)" == unknown ]] &&
+   [[ "$(printf 'rpi-eeprom-update: error\n' | eeprom_state_from_output 2)" == unknown ]] &&
+   [[ "$(eeprom_state_from_output 0 < /dev/null)" == unknown ]]; then
+  pass "rpi-eeprom-update output is classified as current / available (bootloader or VL805) / pending / unknown"
+else
+  fail "rpi-eeprom-update output is classified as current / available (bootloader or VL805) / pending / unknown"
+fi
+
+# fw_child "<eeprom state>" "<whiptail answers, one exit code per line>" [setup]: runs
+# check_firmware_before_format in a child bash; whiptail answers come from a queue and every
+# dialog's arguments are logged to $usb_tmp/wt.log.
+FW_CHILD='source "$1"; sudo() { "$@"; }; PATH="$2:$PATH"; wt_dir="$3"
+  is_raspberry_pi() { return 0; }
+  whiptail() { printf "%s\n" "$*" >> "$wt_dir/wt.log"; local a; a="$(head -n 1 "$wt_dir/wt.queue")"; sed -i 1d "$wt_dir/wt.queue"; return "${a:-1}"; }
+  eval "$4"
+  check_firmware_before_format /dev/sda1; echo CONTINUED'
+fw_child() {
+  : > "$FAKE_CALL_LOG"; : > "${usb_tmp}/wt.log"
+  printf '%s\n' "$2" > "${usb_tmp}/wt.queue"
+  FAKE_EEPROM_STATE="$1" bash -c "$FW_CHILD" _ "$INSTALLER" "$fake_bin" "$usb_tmp" "${3:-}" > "${usb_tmp}/out" 2>&1
+}
+fw_out_has() { grep -Fq -- "$1" "${usb_tmp}/out"; }
+fw_staged() { grep -Fxq 'rpi-eeprom-update -a' "$FAKE_CALL_LOG"; }
+fw_dialogs() { grep -c . "${usb_tmp}/wt.log"; }
+
+if fw_child available '0' && ! fw_out_has CONTINUED && fw_staged &&
+   fw_out_has "Bootloader / VL805 USB firmware update staged." &&
+   fw_out_has "The installer stops here so the new firmware runs BEFORE the drive is formatted." &&
+   fw_out_has "1. Reboot: sudo reboot" &&
+   fw_out_has "2. Re-run the installer: sudo bash install_nomad.sh" &&
+   grep -Fq "USB controller firmware update available" "${usb_tmp}/wt.log" &&
+   ! grep -Fq -- '--defaultno' "${usb_tmp}/wt.log"; then
+  pass "pre-format: pending firmware update is offered (default Yes), staged, and the install stops for a reboot"
+else
+  fail "pre-format: pending firmware update is offered (default Yes), staged, and the install stops for a reboot"
+  cat "${usb_tmp}/out" "${usb_tmp}/wt.log"
+fi
+if fw_child available '1' && fw_out_has CONTINUED && ! fw_staged &&
+   fw_out_has "Not updating the firmware; formatting with the current one."; then
+  pass "pre-format: declining the firmware update stages nothing and continues to the format confirmation"
+else
+  fail "pre-format: declining the firmware update stages nothing and continues to the format confirmation"
+  cat "${usb_tmp}/out"
+fi
+if fw_child available $'0\n0' 'export FAKE_EEPROM_STAGE_RC=1' && fw_out_has CONTINUED &&
+   fw_out_has "Staging the firmware update failed" && [[ "$(fw_dialogs)" == 2 ]] &&
+   fw_child available $'0\n1' 'export FAKE_EEPROM_STAGE_RC=1' && ! fw_out_has CONTINUED &&
+   fw_out_has "nothing has been formatted"; then
+  pass "pre-format: a failed staging says so and continues only on confirmation"
+else
+  fail "pre-format: a failed staging says so and continues only on confirmation"
+  cat "${usb_tmp}/out"
+fi
+if fw_child current '' && fw_out_has CONTINUED && ! fw_staged && [[ "$(fw_dialogs)" == 0 ]] &&
+   fw_out_has "firmware are up to date"; then
+  pass "pre-format: up-to-date firmware continues without a dialog"
+else
+  fail "pre-format: up-to-date firmware continues without a dialog"
+  cat "${usb_tmp}/out"
+fi
+if fw_child pending '0' && ! fw_out_has CONTINUED && ! fw_staged &&
+   fw_out_has "staged but not applied yet" && fw_out_has "sudo reboot" &&
+   fw_child pending '1' && fw_out_has CONTINUED && ! fw_staged; then
+  pass "pre-format: an already-staged update offers to stop for the reboot (no second staging)"
+else
+  fail "pre-format: an already-staged update offers to stop for the reboot (no second staging)"
+  cat "${usb_tmp}/out"
+fi
+if fw_child broken '0' && fw_out_has CONTINUED && ! fw_staged &&
+   fw_out_has "did not report a clear firmware status" &&
+   grep -Fq "Couldn't confirm the USB controller firmware" "${usb_tmp}/wt.log" &&
+   fw_child broken '1' && ! fw_out_has CONTINUED && ! fw_staged; then
+  pass "pre-format: undeterminable firmware status says so and continues only on confirmation"
+else
+  fail "pre-format: undeterminable firmware status says so and continues only on confirmation"
+  cat "${usb_tmp}/out"
+fi
+if fw_child available '0' 'is_raspberry_pi() { return 1; }' &&
+   [[ "$(cat "${usb_tmp}/out")" == CONTINUED && ! -s "$FAKE_CALL_LOG" && "$(fw_dialogs)" == 0 ]] &&
+   fw_child available '0' 'command() { [[ "$1" == -v && "$2" == rpi-eeprom-update ]] && return 1; builtin command "$@"; }' &&
+   fw_out_has CONTINUED && fw_out_has "rpi-eeprom-update is not installed" &&
+   [[ ! -s "$FAKE_CALL_LOG" && "$(fw_dialogs)" == 0 ]]; then
+  pass "pre-format: skipped cleanly on non-Pi hardware and when rpi-eeprom-update is absent"
+else
+  fail "pre-format: skipped cleanly on non-Pi hardware and when rpi-eeprom-update is absent"
+  cat "${usb_tmp}/out"
+fi
+
+# Drive-step order: firmware check -> format confirmation -> format; a failed format checks
+# the controller. An existing ext4 drive is mounted as-is with no firmware check.
+drive_flow() {
+  # $1 = the chosen drive's current filesystem type.
+  (
+    drive_fs="$1"
+    disk_of_path() { echo /dev/mmcblk0; }
+    get_docker_root_dir() { echo /var/lib/docker; }
+    choose_data_drive() { data_drive_dev=/dev/sda1; data_drive_type=part; data_drive_fstype="$drive_fs"; data_drive_desc=x; return 0; }
+    whiptail() { return 0; }
+    check_firmware_before_format() { echo "STEP firmware $1"; }
+    confirm_data_drive_format() { echo "STEP confirm"; return 0; }
+    format_data_drive() { echo "STEP format"; return 1; }
+    check_usb_controller_alive() { echo "STEP controller"; }
+    mount_data_drive() { echo "STEP mount"; }
+    relocate_nomad_to_data_drive() { :; }
+    warn_sd_card_wear() { :; }
+    setup_data_drive
+  ) 2>/dev/null | grep '^STEP' | paste -sd ',' -
+}
+if [[ "$(drive_flow ntfs)" == "STEP firmware /dev/sda1,STEP confirm,STEP format,STEP controller" ]] &&
+   [[ "$(drive_flow ext4)" == "STEP mount" ]]; then
+  pass "drive step: firmware check before the format confirmation; failed format checks the controller; ext4 skips both"
+else
+  fail "drive step: firmware check before the format confirmation; failed format checks the controller; ext4 skips both"
+  printf '  got: %s | %s\n' "$(drive_flow ntfs)" "$(drive_flow ext4)"
+fi
+
+# The Pi-prep EEPROM step now refuses an unclear status instead of reporting "up to date".
+if ( sudo() { "$@"; }; PATH="${fake_bin}:$PATH"; export FAKE_EEPROM_STATE=broken
+     ! run_eeprom_update > /dev/null && (( ${#pi_prep_reboot_reasons[@]} == 0 )) &&
+     [[ "${pi_prep_summary[*]}" != *"up to date"* ]] ); then
+  pass "Pi-prep EEPROM step reports an unclear rpi-eeprom-update status as a failed check"
+else
+  fail "Pi-prep EEPROM step reports an unclear rpi-eeprom-update status as a failed check"
+fi
+unset FAKE_CALL_LOG
+rm -rf "$usb_tmp"
+
+###################################################################################################
 # Single-curl mode: bundled-file resolution, fetch fallback, piped-execution guards.
 ###################################################################################################
 INSTALL_DIR_REAL="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -670,6 +924,7 @@ rmdir "$side_effect_dir"
   check_has_sudo() { :; }
   ensure_dependencies_installed() { :; }
   check_is_debug_mode() { :; }
+  check_usb_controller_alive() { :; }
   banner() { :; }
   get_install_confirmation() { :; }
   accept_terms() { :; }

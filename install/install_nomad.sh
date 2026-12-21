@@ -88,6 +88,9 @@ NESPI_UDEV_RULE_LINE='SUBSYSTEM=="input", KERNEL=="event*", SUBSYSTEMS=="platfor
 PI_PREP_STEPS=(update gpu swap logs nespi)
 pi_prep_reboot_reasons=()
 pi_prep_summary=()
+# JustInCase: USB controller safety (Pi 4 VL805 xHCI). Set by eeprom_check.
+eeprom_check_output=''
+eeprom_check_state=''
 
 ###################################################################################################################################################################################################
 #                                                                                                                                                                                                 #
@@ -1060,12 +1063,17 @@ setup_data_drive() {
       echo -e "${GREEN}#${RESET} ${data_drive_dev} has an existing ${data_drive_fstype} filesystem; mounting it as-is (nothing is formatted or deleted).\\n"
       ;;
     *)
+      # Formatting is the heaviest sustained USB write of the install; make sure the USB
+      # controller firmware is current first (may stop the installer for a reboot).
+      check_firmware_before_format "$data_drive_dev"
       if ! confirm_data_drive_format "$data_drive_dev" "$data_drive_type" "$data_drive_fstype"; then
         echo -e "${YELLOW}#${RESET} Format not confirmed; ${data_drive_dev} was not touched.\\n"
         warn_sd_card_wear
         return 0
       fi
       if ! format_data_drive "$data_drive_dev" "$data_drive_type"; then
+        # A controller crash mid-format gets its own recovery message (and stops the installer).
+        check_usb_controller_alive
         echo -e "${RED}#${RESET} Formatting ${data_drive_dev} failed. Check the drive and rerun the installer."
         exit 1
       fi
@@ -1079,6 +1087,161 @@ setup_data_drive() {
     echo -e "${YELLOW}#${RESET} ${data_mount_point} is mounted, but NOMAD stays on the SD card as requested.\\n"
   fi
   warn_sd_card_wear
+}
+
+###################################################################################################
+# JustInCase: USB controller safety. On a Pi 4 every USB port hangs off the VL805 xHCI controller.
+# Under sustained writes (formatting a USB SSD) old bootloader/VL805 firmware is the known cause
+# of the controller crashing ("Host System Error" -> "HC died"): the drive vanishes mid-write and
+# anything still writing to it hangs. Two guards:
+#   - check_usb_controller_alive: early in main (and after a failed format). Stops the installer
+#     if this boot's kernel log already shows the crash; the controller stays dead until a reboot.
+#   - check_firmware_before_format: just before the format confirmation. Offers to stage a
+#     pending firmware update and then stops so the user can reboot first.
+# Both are no-ops off Pi hardware. The installer never reboots by itself.
+###################################################################################################
+
+# Prints this boot's kernel log (dmesg and/or the journal's kernel messages). Fails only if
+# neither could be read.
+kernel_log_this_boot() {
+  local ok=1
+  sudo dmesg 2>/dev/null && ok=0
+  sudo journalctl -k -b 0 -q --no-pager 2>/dev/null && ok=0
+  return $ok
+}
+
+# Reads kernel log text on stdin; prints each distinct xHCI crash line, trimmed to start at
+# "xhci" (so dmesg and journal copies of the same message collapse into one).
+xhci_crash_lines() {
+  grep -iE 'xhci.*(host system error|hc died|host controller not responding)' |
+    awk '{ line = substr($0, index(tolower($0), "xhci")) } !seen[line]++ { print line }'
+}
+
+check_usb_controller_alive() {
+  local log line
+  local -a crash=()
+  is_raspberry_pi || return 0
+  if ! log="$(kernel_log_this_boot)"; then
+    echo -e "${YELLOW}#${RESET} Could not read the kernel log (dmesg / journalctl -k); skipping the USB controller health check.\\n"
+    return 0
+  fi
+  mapfile -t crash < <(xhci_crash_lines <<< "$log" | head -n 5)
+  if (( ${#crash[@]} == 0 )); then
+    echo -e "${GREEN}#${RESET} USB controller check passed (no xHCI crash in this boot's kernel log).\\n"
+    return 0
+  fi
+
+  header_red
+  echo -e "${RED}#${RESET} STOP: the Pi's USB 3 controller (VL805, xHCI) has crashed during this boot. The kernel log shows:"
+  for line in "${crash[@]}"; do
+    echo -e "${RED}#${RESET}     ${line}"
+  done
+  echo -e "${RED}#${RESET}"
+  echo -e "${RED}#${RESET} The controller stays dead until the Pi reboots: every USB drive on it (the SSD too) is gone,"
+  echo -e "${RED}#${RESET} and anything still writing to it hangs. The installer cannot continue in this boot."
+  echo -e "${RED}#${RESET}"
+  echo -e "${RED}#${RESET} To recover:"
+  echo -e "${RED}#${RESET}   1. Reboot: sudo reboot   (if it hangs while shutting down, cut the power)"
+  echo -e "${RED}#${RESET}   2. Re-run the installer: $(rerun_hint)"
+  echo -e "${RED}#${RESET}      Before formatting a drive it checks the bootloader / VL805 USB firmware and offers the update"
+  echo -e "${RED}#${RESET}      (by hand: sudo rpi-eeprom-update -a, then reboot once more)."
+  echo -e "${RED}#${RESET}   A drive that was being formatted when the controller died is not usable: let the re-run format it again."
+  echo -e "${RED}#${RESET}"
+  echo -e "${RED}#${RESET} Known Pi 4 cause: old VL805 firmware under sustained USB writes, such as formatting an SSD."
+  echo -e "${RED}#${RESET} If it happens again with current firmware, check the power supply (official 5.1 V / 3 A) or use a powered USB hub."
+  exit 1
+}
+
+# Classifies rpi-eeprom-update's check-mode output (stdin) and exit code ($1):
+#   pending   - an update is already staged; the old firmware runs until the next reboot
+#   available - a newer bootloader/VL805 image is available
+#   current   - up to date
+#   unknown   - anything else (tool error, unexpected output)
+eeprom_state_from_output() {
+  local rc="$1" out
+  out="$(cat)"
+  if grep -qi 'pending' <<< "$out"; then
+    echo pending
+  elif grep -qi 'update available' <<< "$out"; then
+    echo available
+  elif (( rc == 0 )) && grep -qi 'up to date' <<< "$out"; then
+    echo current
+  else
+    echo unknown
+  fi
+}
+
+# Runs rpi-eeprom-update in check mode (changes nothing) and sets eeprom_check_output/_state.
+eeprom_check() {
+  local rc=0
+  eeprom_check_output="$(sudo rpi-eeprom-update 2>&1)" || rc=$?
+  eeprom_check_state="$(eeprom_state_from_output "$rc" <<< "$eeprom_check_output")"
+}
+
+# Ends the install so a staged firmware update is applied before the drive is formatted.
+stop_for_firmware_reboot() {
+  local what="$1"
+  echo -e "${YELLOW}#########################################################################${RESET}"
+  echo -e "${YELLOW}#${RESET} ${what}"
+  echo -e "${YELLOW}#${RESET} The installer stops here so the new firmware runs BEFORE the drive is formatted."
+  echo -e "${YELLOW}#${RESET} Nothing has been formatted, and JustInCase itself is not installed yet."
+  echo -e "${YELLOW}#${RESET}   1. Reboot: sudo reboot   (the update is flashed early in that boot; don't cut the power)"
+  echo -e "${YELLOW}#${RESET}   2. Re-run the installer: $(rerun_hint)"
+  echo -e "${YELLOW}#${RESET} The installer never reboots by itself."
+  echo -e "${YELLOW}#########################################################################${RESET}\\n"
+  exit 0
+}
+
+# Used when the firmware status is unknown or staging failed: continue only on confirmation.
+firmware_continue_or_stop() {
+  local dev="$1" problem="$2"
+  if whiptail --title "$WHIPTAIL_TITLE" --yesno "Couldn't confirm the USB controller firmware\n\n${problem}\n\nFormatting ${dev} stresses the Pi 4's USB 3 controller, and old bootloader/VL805 firmware is the known cause of the controller crashing mid-format. You can check by hand later with: sudo rpi-eeprom-update\n\nContinue to the format confirmation anyway?\n\nNo stops the installer; nothing has been formatted." 18 78; then
+    echo -e "${YELLOW}#${RESET} Continuing without a firmware check.\\n"
+    return 0
+  fi
+  echo -e "${YELLOW}#${RESET} Stopped before formatting ${dev}; nothing has been formatted. Check the firmware (sudo rpi-eeprom-update), then re-run: $(rerun_hint)"
+  exit 0
+}
+
+check_firmware_before_format() {
+  local dev="$1"
+  is_raspberry_pi || return 0
+  if ! command -v rpi-eeprom-update &> /dev/null; then
+    echo -e "${YELLOW}#${RESET} rpi-eeprom-update is not installed, so the bootloader / USB controller firmware can't be checked before formatting. Continuing.\\n"
+    return 0
+  fi
+
+  echo -e "${YELLOW}#${RESET} Checking the bootloader / VL805 USB firmware before formatting ${dev} (rpi-eeprom-update, changes nothing)...\\n"
+  eeprom_check
+  printf '%s\n\n' "$eeprom_check_output"
+  case "$eeprom_check_state" in
+    current)
+      echo -e "${GREEN}#${RESET} The bootloader and USB controller firmware are up to date.\\n"
+      ;;
+    available)
+      if whiptail --title "$WHIPTAIL_TITLE" --yesno "USB controller firmware update available\n\nFormatting ${dev} writes to it non-stop for a while, which stresses the Pi 4's USB 3 controller (VL805). Old bootloader/VL805 firmware is the known cause of that controller crashing mid-format: the drive vanishes and the installer hangs.\n\nA newer bootloader/USB firmware is available. Staging it writes nothing to the drive; the Pi flashes it during the next reboot.\n\nStage the firmware update now? (Recommended)\n\n  Yes: stage it; the installer then stops so you can reboot and re-run it.\n  No:  format with the current firmware (not recommended)." 22 78; then
+        echo -e "${YELLOW}#${RESET} Staging the firmware update (rpi-eeprom-update -a)...\\n"
+        if sudo rpi-eeprom-update -a; then
+          stop_for_firmware_reboot "Bootloader / VL805 USB firmware update staged."
+        fi
+        echo -e "${RED}#${RESET} Staging the firmware update failed (see the output above).\\n"
+        firmware_continue_or_stop "$dev" "Staging the firmware update with 'rpi-eeprom-update -a' failed (see the output in the terminal)."
+      else
+        echo -e "${YELLOW}#${RESET} Not updating the firmware; formatting with the current one. If ${dev} disappears mid-format: reboot, run sudo rpi-eeprom-update -a, reboot again and re-run the installer.\\n"
+      fi
+      ;;
+    pending)
+      if whiptail --title "$WHIPTAIL_TITLE" --yesno "Firmware update staged, but not applied yet\n\nA bootloader/USB firmware update is already staged, but the Pi keeps running the old firmware until it reboots.\n\nFormatting ${dev} stresses the Pi 4's USB 3 controller (VL805), and old firmware is the known cause of that controller crashing mid-format.\n\nStop now so you can reboot first? (Recommended)\n\n  Yes: stop the installer (nothing has been formatted).\n  No:  format with the old firmware still running (not recommended)." 20 78; then
+        stop_for_firmware_reboot "A bootloader / VL805 USB firmware update is staged but not applied yet."
+      fi
+      echo -e "${YELLOW}#${RESET} Formatting with the old firmware still running; the staged update is applied at the next reboot.\\n"
+      ;;
+    *)
+      echo -e "${YELLOW}#${RESET} rpi-eeprom-update did not report a clear firmware status (output above).\\n"
+      firmware_continue_or_stop "$dev" "rpi-eeprom-update did not report whether a firmware update is available (output in the terminal)."
+      ;;
+  esac
+  return 0
 }
 
 ###################################################################################################
@@ -1195,26 +1358,33 @@ run_system_upgrade() {
 }
 
 run_eeprom_update() {
-  local out
   if ! command -v rpi-eeprom-update &> /dev/null; then
     echo -e "${YELLOW}#${RESET} Installing rpi-eeprom (bootloader + VL805 USB firmware updater)...\\n"
     apt_noninteractive install rpi-eeprom || { sudo apt-get update && apt_noninteractive install rpi-eeprom; } || return 1
   fi
-  out="$(sudo rpi-eeprom-update 2>&1)"
-  printf '%s\n\n' "$out"
-  if grep -qi 'pending' <<< "$out"; then
-    echo -e "${YELLOW}#${RESET} An EEPROM update is already staged; it is applied at the next reboot.\\n"
-    pi_prep_queue_reboot "EEPROM / VL805 USB firmware update (staged earlier)"
-    pi_prep_note "EEPROM firmware: update staged earlier, reboot pending"
-  elif grep -q 'UPDATE AVAILABLE' <<< "$out"; then
-    echo -e "${YELLOW}#${RESET} Staging the EEPROM / VL805 firmware update (rpi-eeprom-update -a)...\\n"
-    sudo rpi-eeprom-update -a || return 1
-    pi_prep_queue_reboot "EEPROM / VL805 USB firmware update (staged; flashed during the reboot)"
-    pi_prep_note "EEPROM firmware: update staged, reboot pending"
-  else
-    echo -e "${GREEN}#${RESET} The bootloader EEPROM and VL805 firmware are already up to date.\\n"
-    pi_prep_note "EEPROM firmware: already up to date"
-  fi
+  eeprom_check
+  printf '%s\n\n' "$eeprom_check_output"
+  case "$eeprom_check_state" in
+    pending)
+      echo -e "${YELLOW}#${RESET} An EEPROM update is already staged; it is applied at the next reboot.\\n"
+      pi_prep_queue_reboot "EEPROM / VL805 USB firmware update (staged earlier)"
+      pi_prep_note "EEPROM firmware: update staged earlier, reboot pending"
+      ;;
+    available)
+      echo -e "${YELLOW}#${RESET} Staging the EEPROM / VL805 firmware update (rpi-eeprom-update -a)...\\n"
+      sudo rpi-eeprom-update -a || return 1
+      pi_prep_queue_reboot "EEPROM / VL805 USB firmware update (staged; flashed during the reboot)"
+      pi_prep_note "EEPROM firmware: update staged, reboot pending"
+      ;;
+    current)
+      echo -e "${GREEN}#${RESET} The bootloader EEPROM and VL805 firmware are already up to date.\\n"
+      pi_prep_note "EEPROM firmware: already up to date"
+      ;;
+    *)
+      echo -e "${RED}#${RESET} rpi-eeprom-update did not report a clear status (output above).\\n"
+      return 1
+      ;;
+  esac
 }
 
 prep_step_update() {
@@ -1682,6 +1852,7 @@ main() {
   check_bundled_files
   ensure_dependencies_installed
   check_is_debug_mode
+  check_usb_controller_alive
 
   # Main install
   banner
