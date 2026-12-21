@@ -91,6 +91,15 @@ pi_prep_summary=()
 # JustInCase: USB controller safety (Pi 4 VL805 xHCI). Set by eeprom_check.
 eeprom_check_output=''
 eeprom_check_state=''
+# JustInCase: run log. Every run appends a header + everything printed (see start_install_log).
+JIC_INSTALLER_VERSION='1.0.0'
+JIC_INSTALL_LOG="${JIC_INSTALL_LOG:-/var/log/justincase-install.log}"
+jic_log_active='false'
+jic_log_start_line=0
+jic_log_tee_pid=''
+jic_log_tty=''        # where whiptail draws while output is tee'd (/dev/tty); empty = unchanged
+jic_term_out=''       # the terminal's stdout/stderr, saved before the tee replaces them
+jic_term_err=''
 
 ###################################################################################################################################################################################################
 #                                                                                                                                                                                                 #
@@ -220,11 +229,92 @@ count_bundled_files_in() {
   echo "$n"
 }
 
-# Removes everything the installer created in /tmp. Registered as the EXIT trap.
+# Removes everything the installer created in /tmp and closes the run log. Registered as the EXIT trap.
 cleanup_on_exit() {
+  local rc=$?
   cleanup_preflight_compose_file
   if [[ -n "$fetched_files_dir" && -d "$fetched_files_dir" ]]; then
     rm -rf "$fetched_files_dir"
+  fi
+  finish_install_log "$rc"
+}
+
+###################################################################################################
+# JustInCase: run log. From right after the root checks, stdout + stderr go to the terminal AND
+# to $JIC_INSTALL_LOG (colour codes stripped), so crash-guard stops, failures and successes all
+# leave a file to review. whiptail draws on /dev/tty directly (whiptail_tty), so dialogs never
+# land in the log; read prompts are unaffected (stdin is never touched). No log = warn and go on.
+###################################################################################################
+
+# Removes terminal escape sequences (colours, clear) so the log reads cleanly in any editor.
+strip_ansi() {
+  sed -u -e 's/\x1b\[[0-9;?]*[A-Za-z]//g' -e 's/\x1b[()][A-Za-z0-9]//g' -e 's/\r$//'
+}
+
+install_log_header() {
+  local invocation version commit model
+  if installer_read_from_stdin; then
+    invocation="piped (curl ... | sudo bash), companion files from ${JIC_RAW_BASE_URL}"
+  else
+    invocation="local (bash ${INSTALL_SRC_DIR}/$(basename "$INSTALL_SCRIPT_FILE"))"
+  fi
+  (( $# > 0 )) && invocation+=" args: $*"
+  version="installer ${JIC_INSTALLER_VERSION}"
+  if [[ -n "$INSTALL_SRC_DIR" ]] && command -v git &> /dev/null &&
+     commit="$(git -C "$INSTALL_SRC_DIR" -c safe.directory='*' rev-parse --short HEAD 2>/dev/null)"; then
+    version+=", git ${commit}"
+  fi
+  model="$(tr -d '\0' 2>/dev/null < "$PI_MODEL_FILE")"
+  echo '========================================================================'
+  echo "JustInCase install run started $(date '+%Y-%m-%d %H:%M:%S %Z')"
+  echo "Invocation: ${invocation}"
+  echo "Version:    ${version}"
+  echo "Host:       $(hostname 2>/dev/null) | $(uname -srm)${model:+ | ${model}}"
+  echo "User:       $(id -un 2>/dev/null) (uid $(current_uid))${SUDO_USER:+ via sudo from ${SUDO_USER}}"
+  echo '========================================================================'
+}
+
+start_install_log() {
+  if ! { : >> "$JIC_INSTALL_LOG"; } 2>/dev/null; then
+    echo -e "${YELLOW}#${RESET} Could not write the install log ${JIC_INSTALL_LOG}; continuing without a log file (run the installer as root to get one).\\n"
+    return 0
+  fi
+  jic_log_start_line="$(wc -l < "$JIC_INSTALL_LOG")"
+  install_log_header "$@" >> "$JIC_INSTALL_LOG"
+  exec {jic_term_out}>&1 {jic_term_err}>&2
+  # tee ignores Ctrl-C so it outlives the installer and the last lines still reach both outputs;
+  # the outer subshell waits for the log writer, so finish_install_log sees a complete file.
+  exec > >(trap '' INT; tee >(strip_ansi >> "$JIC_INSTALL_LOG"); wait "$!") 2>&1
+  jic_log_tee_pid=$!
+  jic_log_active='true'
+  if { : > /dev/tty; } 2>/dev/null; then jic_log_tty='/dev/tty'; fi
+  trap cleanup_on_exit EXIT
+  echo -e "${GREEN}#${RESET} Logging this run to ${JIC_INSTALL_LOG}\\n"
+}
+
+# Called from the EXIT trap: restores the terminal, lets the tee drain, closes the run with a
+# footer and prints one line saying where the log is.
+finish_install_log() {
+  local rc="${1:-0}" end colour="$GREEN"
+  [[ "$jic_log_active" == 'true' ]] || return 0
+  jic_log_active='false'
+  exec 1>&"$jic_term_out" 2>&"$jic_term_err"
+  wait "$jic_log_tee_pid" 2>/dev/null
+  echo "==== run ended $(date '+%Y-%m-%d %H:%M:%S %Z'), exit code ${rc} ====" >> "$JIC_INSTALL_LOG"
+  echo >> "$JIC_INSTALL_LOG"
+  end="$(wc -l < "$JIC_INSTALL_LOG")"
+  (( rc == 0 )) || colour="$YELLOW"
+  echo -e "${colour}#${RESET} Install log: ${JIC_INSTALL_LOG} ($((end - jic_log_start_line)) lines from this run, starting at line $((jic_log_start_line + 1)))"
+}
+
+# whiptail draws its dialog on stdout and writes menu/input answers to stderr. While the run log
+# tees stdout, the dialog is drawn on the terminal itself instead (real screen size, nothing in
+# the log); answers keep flowing through the caller's own fd swap (3>&1 1>&2 2>&3) unchanged.
+whiptail_tty() {
+  if [[ -n "$jic_log_tty" ]]; then
+    whiptail "$@" >> "$jic_log_tty"
+  else
+    whiptail "$@"
   fi
 }
 
@@ -796,12 +886,12 @@ choose_data_drive() {
   echo ""
 
   if (( ${#candidates[@]} == 1 )); then
-    if ! whiptail --title "$WHIPTAIL_TITLE" --yesno "Found an unmounted drive:\n\n  ${menu_items[0]}  (${menu_items[1]})\n\nMount it?\n\n(Next you'll be asked whether to keep all NOMAD data and containers on it, which saves the SD card from constant writes.)" 16 78; then
+    if ! whiptail_tty --title "$WHIPTAIL_TITLE" --yesno "Found an unmounted drive:\n\n  ${menu_items[0]}  (${menu_items[1]})\n\nMount it?\n\n(Next you'll be asked whether to keep all NOMAD data and containers on it, which saves the SD card from constant writes.)" 16 78; then
       return 1
     fi
     choice="${menu_items[0]}"
   else
-    if ! choice="$(whiptail --title "$WHIPTAIL_TITLE" --menu "Found ${#candidates[@]} unmounted drives. Pick one to mount, or Skip.\n\n(Next you'll be asked whether to keep all NOMAD data and containers on it.)" 20 78 8 "${menu_items[@]}" "skip" "Don't mount anything (keep everything on the SD card)" 3>&1 1>&2 2>&3)"; then
+    if ! choice="$(whiptail_tty --title "$WHIPTAIL_TITLE" --menu "Found ${#candidates[@]} unmounted drives. Pick one to mount, or Skip.\n\n(Next you'll be asked whether to keep all NOMAD data and containers on it.)" 20 78 8 "${menu_items[@]}" "skip" "Don't mount anything (keep everything on the SD card)" 3>&1 1>&2 2>&3)"; then
       return 1
     fi
     [[ "$choice" == "skip" ]] && return 1
@@ -831,9 +921,9 @@ confirm_data_drive_format() {
   scope="${dev}"
   [[ "$type" == "disk" ]] && scope="the WHOLE disk ${dev} (it gets a new partition table)"
 
-  whiptail --title "$WHIPTAIL_TITLE" --defaultno --yesno "${dev} (${data_drive_desc}) can't be used as-is: ${reason}.\n\nIt can be formatted as ext4 for JustInCase.\n\nWARNING: formatting ERASES EVERYTHING on ${scope}. This cannot be undone.\n\nFormat it?" 18 78 || return 1
+  whiptail_tty --title "$WHIPTAIL_TITLE" --defaultno --yesno "${dev} (${data_drive_desc}) can't be used as-is: ${reason}.\n\nIt can be formatted as ext4 for JustInCase.\n\nWARNING: formatting ERASES EVERYTHING on ${scope}. This cannot be undone.\n\nFormat it?" 18 78 || return 1
 
-  typed="$(whiptail --title "$WHIPTAIL_TITLE" --inputbox "Final confirmation.\n\nType the device name exactly (${dev}) to ERASE it and format it as ext4. Anything else cancels." 12 78 3>&1 1>&2 2>&3)" || return 1
+  typed="$(whiptail_tty --title "$WHIPTAIL_TITLE" --inputbox "Final confirmation.\n\nType the device name exactly (${dev}) to ERASE it and format it as ext4. Anything else cancels." 12 78 3>&1 1>&2 2>&3)" || return 1
   [[ "$typed" == "$dev" ]]
 }
 
@@ -1054,7 +1144,7 @@ setup_data_drive() {
     return 0
   fi
 
-  if whiptail --title "$WHIPTAIL_TITLE" --yesno "Use ${data_drive_dev} for ALL NOMAD data and containers? (Recommended)\n\nThe drive is mounted at ${data_mount_point} (persisted in /etc/fstab) and holds:\n  - ${NOMAD_DIR} (MySQL, Redis, content, logs) via a bind mount\n  - Docker's data-root (images and container layers)\nExisting files on the drive are left alone.\n\nChoose No to only mount the drive and keep NOMAD on the SD card." 18 78; then
+  if whiptail_tty --title "$WHIPTAIL_TITLE" --yesno "Use ${data_drive_dev} for ALL NOMAD data and containers? (Recommended)\n\nThe drive is mounted at ${data_mount_point} (persisted in /etc/fstab) and holds:\n  - ${NOMAD_DIR} (MySQL, Redis, content, logs) via a bind mount\n  - Docker's data-root (images and container layers)\nExisting files on the drive are left alone.\n\nChoose No to only mount the drive and keep NOMAD on the SD card." 18 78; then
     use_for_all=true
   fi
 
@@ -1195,7 +1285,7 @@ stop_for_firmware_reboot() {
 # Used when the firmware status is unknown or staging failed: continue only on confirmation.
 firmware_continue_or_stop() {
   local dev="$1" problem="$2"
-  if whiptail --title "$WHIPTAIL_TITLE" --yesno "Couldn't confirm the USB controller firmware\n\n${problem}\n\nFormatting ${dev} stresses the Pi 4's USB 3 controller, and old bootloader/VL805 firmware is the known cause of the controller crashing mid-format. You can check by hand later with: sudo rpi-eeprom-update\n\nContinue to the format confirmation anyway?\n\nNo stops the installer; nothing has been formatted." 18 78; then
+  if whiptail_tty --title "$WHIPTAIL_TITLE" --yesno "Couldn't confirm the USB controller firmware\n\n${problem}\n\nFormatting ${dev} stresses the Pi 4's USB 3 controller, and old bootloader/VL805 firmware is the known cause of the controller crashing mid-format. You can check by hand later with: sudo rpi-eeprom-update\n\nContinue to the format confirmation anyway?\n\nNo stops the installer; nothing has been formatted." 18 78; then
     echo -e "${YELLOW}#${RESET} Continuing without a firmware check.\\n"
     return 0
   fi
@@ -1219,7 +1309,7 @@ check_firmware_before_format() {
       echo -e "${GREEN}#${RESET} The bootloader and USB controller firmware are up to date.\\n"
       ;;
     available)
-      if whiptail --title "$WHIPTAIL_TITLE" --yesno "USB controller firmware update available\n\nFormatting ${dev} writes to it non-stop for a while, which stresses the Pi 4's USB 3 controller (VL805). Old bootloader/VL805 firmware is the known cause of that controller crashing mid-format: the drive vanishes and the installer hangs.\n\nA newer bootloader/USB firmware is available. Staging it writes nothing to the drive; the Pi flashes it during the next reboot.\n\nStage the firmware update now? (Recommended)\n\n  Yes: stage it; the installer then stops so you can reboot and re-run it.\n  No:  format with the current firmware (not recommended)." 22 78; then
+      if whiptail_tty --title "$WHIPTAIL_TITLE" --yesno "USB controller firmware update available\n\nFormatting ${dev} writes to it non-stop for a while, which stresses the Pi 4's USB 3 controller (VL805). Old bootloader/VL805 firmware is the known cause of that controller crashing mid-format: the drive vanishes and the installer hangs.\n\nA newer bootloader/USB firmware is available. Staging it writes nothing to the drive; the Pi flashes it during the next reboot.\n\nStage the firmware update now? (Recommended)\n\n  Yes: stage it; the installer then stops so you can reboot and re-run it.\n  No:  format with the current firmware (not recommended)." 22 78; then
         echo -e "${YELLOW}#${RESET} Staging the firmware update (rpi-eeprom-update -a)...\\n"
         if sudo rpi-eeprom-update -a; then
           stop_for_firmware_reboot "Bootloader / VL805 USB firmware update staged."
@@ -1231,7 +1321,7 @@ check_firmware_before_format() {
       fi
       ;;
     pending)
-      if whiptail --title "$WHIPTAIL_TITLE" --yesno "Firmware update staged, but not applied yet\n\nA bootloader/USB firmware update is already staged, but the Pi keeps running the old firmware until it reboots.\n\nFormatting ${dev} stresses the Pi 4's USB 3 controller (VL805), and old firmware is the known cause of that controller crashing mid-format.\n\nStop now so you can reboot first? (Recommended)\n\n  Yes: stop the installer (nothing has been formatted).\n  No:  format with the old firmware still running (not recommended)." 20 78; then
+      if whiptail_tty --title "$WHIPTAIL_TITLE" --yesno "Firmware update staged, but not applied yet\n\nA bootloader/USB firmware update is already staged, but the Pi keeps running the old firmware until it reboots.\n\nFormatting ${dev} stresses the Pi 4's USB 3 controller (VL805), and old firmware is the known cause of that controller crashing mid-format.\n\nStop now so you can reboot first? (Recommended)\n\n  Yes: stop the installer (nothing has been formatted).\n  No:  format with the old firmware still running (not recommended)." 20 78; then
         stop_for_firmware_reboot "A bootloader / VL805 USB firmware update is staged but not applied yet."
       fi
       echo -e "${YELLOW}#${RESET} Formatting with the old firmware still running; the staged update is applied at the next reboot.\\n"
@@ -1390,7 +1480,7 @@ run_eeprom_update() {
 prep_step_update() {
   local mode="$1" choice='full'
   if [[ "$mode" != recommended ]]; then
-    choice="$(whiptail --title "$WHIPTAIL_TITLE" --default-item full --menu "Full system update + firmware\n\nRuns apt-get update + full-upgrade (every Raspberry Pi OS package, including the kernel and Docker), then checks the bootloader EEPROM with rpi-eeprom-update. On the Pi 4 the EEPROM also carries the VL805 USB 3 controller firmware, which matters for USB SSD stability.\n\nThe first run can take 10-30 minutes. A kernel or EEPROM update needs a reboot: the installer does NOT reboot, it lists what needs one at the end." 22 78 3 \
+    choice="$(whiptail_tty --title "$WHIPTAIL_TITLE" --default-item full --menu "Full system update + firmware\n\nRuns apt-get update + full-upgrade (every Raspberry Pi OS package, including the kernel and Docker), then checks the bootloader EEPROM with rpi-eeprom-update. On the Pi 4 the EEPROM also carries the VL805 USB 3 controller firmware, which matters for USB SSD stability.\n\nThe first run can take 10-30 minutes. A kernel or EEPROM update needs a reboot: the installer does NOT reboot, it lists what needs one at the end." 22 78 3 \
       "full" "Update packages + EEPROM/USB firmware (Recommended)" \
       "eeprom" "EEPROM/USB firmware only" \
       "skip" "Don't update now" 3>&1 1>&2 2>&3)" || choice='skip'
@@ -1448,7 +1538,7 @@ prep_step_gpu() {
   esac
 
   current="$(config_txt_value "$BOOT_CONFIG_TXT" gpu_mem)"
-  if [[ "$mode" != recommended ]] && ! whiptail --title "$WHIPTAIL_TITLE" --yesno "GPU memory split (headless)\n\nSets gpu_mem=${PI_GPU_MEM_MB} (the minimum) in ${BOOT_CONFIG_TXT}. Current: ${current:-firmware default, 76 MB on a Pi 4}.\n\nJustInCase runs headless (no desktop, camera or video decoding), so RAM reserved for the GPU is wasted. This hands roughly 60 MB back to MySQL and the containers.\n\nTakes effect after a reboot (listed at the end; the installer does not reboot). Undo: remove the JustInCase gpu_mem block from config.txt.\n\nApply it?" 20 78; then
+  if [[ "$mode" != recommended ]] && ! whiptail_tty --title "$WHIPTAIL_TITLE" --yesno "GPU memory split (headless)\n\nSets gpu_mem=${PI_GPU_MEM_MB} (the minimum) in ${BOOT_CONFIG_TXT}. Current: ${current:-firmware default, 76 MB on a Pi 4}.\n\nJustInCase runs headless (no desktop, camera or video decoding), so RAM reserved for the GPU is wasted. This hands roughly 60 MB back to MySQL and the containers.\n\nTakes effect after a reboot (listed at the end; the installer does not reboot). Undo: remove the JustInCase gpu_mem block from config.txt.\n\nApply it?" 20 78; then
     echo -e "${YELLOW}#${RESET} Leaving the GPU memory split unchanged.\\n"
     pi_prep_note "GPU memory: skipped"
     return 0
@@ -1535,7 +1625,7 @@ prep_step_swap() {
   fi
 
   if [[ "$mode" != recommended ]]; then
-    choice="$(whiptail --title "$WHIPTAIL_TITLE" --default-item zram --menu "Swap off the SD card\n\nCurrent disk swap: ${current:-none}$( [[ "$status" == no-swap ]] && printf ' (the SD swap file is already off, but there is no zram swap either)')\n\nRaspberry Pi OS swaps to a file on the SD card (dphys-swapfile, /var/swap); under memory pressure that is a stream of small writes that wears the card. zram keeps swap in compressed RAM: no disk writes, and faster than SD swap. It is set up with systemd-zram-generator (the standard systemd/Debian package) at half the RAM.\n\nThe SD swap file is switched off and deleted; dphys-swapfile stays installed (undo: sudo systemctl enable --now dphys-swapfile). Takes effect now." 24 78 3 \
+    choice="$(whiptail_tty --title "$WHIPTAIL_TITLE" --default-item zram --menu "Swap off the SD card\n\nCurrent disk swap: ${current:-none}$( [[ "$status" == no-swap ]] && printf ' (the SD swap file is already off, but there is no zram swap either)')\n\nRaspberry Pi OS swaps to a file on the SD card (dphys-swapfile, /var/swap); under memory pressure that is a stream of small writes that wears the card. zram keeps swap in compressed RAM: no disk writes, and faster than SD swap. It is set up with systemd-zram-generator (the standard systemd/Debian package) at half the RAM.\n\nThe SD swap file is switched off and deleted; dphys-swapfile stays installed (undo: sudo systemctl enable --now dphys-swapfile). Takes effect now." 24 78 3 \
       "zram" "Swap in compressed RAM, SD swap off (Recommended)" \
       "off" "SD swap off, no swap at all (risky with 2-4 GB RAM)" \
       "skip" "Leave swap as it is" 3>&1 1>&2 2>&3)" || choice='skip'
@@ -1605,7 +1695,7 @@ prep_step_logs() {
     echo -e "${GREEN}#${RESET} journald already keeps the system logs in RAM (Storage=${storage}).\\n"
     pi_prep_note "System logs: already in RAM"
   else
-    if [[ "$mode" != recommended ]] && ! whiptail --title "$WHIPTAIL_TITLE" --yesno "System logs to RAM\n\nsystemd-journald currently keeps the system logs on the SD card (Storage=${storage}, /var/log/journal). This switches it to Storage=volatile: the journal lives in RAM under /run, capped at ${JOURNALD_RUNTIME_MAX}, via the drop-in ${JOURNALD_DROPIN}.\n\nTrade-off: system logs are LOST ON EVERY REBOOT. That is acceptable for this appliance; NOMAD's own logs and database stay under ${NOMAD_DIR}.\n\nTakes effect now, no reboot. Undo: delete the drop-in and restart systemd-journald.\n\nApply it?" 20 78; then
+    if [[ "$mode" != recommended ]] && ! whiptail_tty --title "$WHIPTAIL_TITLE" --yesno "System logs to RAM\n\nsystemd-journald currently keeps the system logs on the SD card (Storage=${storage}, /var/log/journal). This switches it to Storage=volatile: the journal lives in RAM under /run, capped at ${JOURNALD_RUNTIME_MAX}, via the drop-in ${JOURNALD_DROPIN}.\n\nTrade-off: system logs are LOST ON EVERY REBOOT. That is acceptable for this appliance; NOMAD's own logs and database stay under ${NOMAD_DIR}.\n\nTakes effect now, no reboot. Undo: delete the drop-in and restart systemd-journald.\n\nApply it?" 20 78; then
       echo -e "${YELLOW}#${RESET} Leaving the system logs on disk.\\n"
       pi_prep_note "System logs: skipped"
       return 0
@@ -1626,7 +1716,7 @@ prep_step_logs() {
   fi
 
   if rsyslog_active; then
-    if whiptail --title "$WHIPTAIL_TITLE" --yesno "rsyslog is also running. It copies the same messages into /var/log/syslog, messages, etc. on the SD card.\n\njournald already has them (now in RAM), so rsyslog is redundant here.\n\nStop and disable rsyslog? (Undo: sudo systemctl enable --now rsyslog)" 14 78; then
+    if whiptail_tty --title "$WHIPTAIL_TITLE" --yesno "rsyslog is also running. It copies the same messages into /var/log/syslog, messages, etc. on the SD card.\n\njournald already has them (now in RAM), so rsyslog is redundant here.\n\nStop and disable rsyslog? (Undo: sudo systemctl enable --now rsyslog)" 14 78; then
       sudo systemctl disable --now rsyslog
       echo -e "${GREEN}#${RESET} rsyslog stopped and disabled.\\n"
       pi_prep_note "System logs: rsyslog disabled"
@@ -1709,7 +1799,7 @@ prep_step_nespi() {
   esac
 
   # Asked in recommended mode too: this step only makes sense inside the case.
-  if ! whiptail --title "$WHIPTAIL_TITLE" --scrolltext --yesno "RetroFlag NESPi 4 safe shutdown\n\nOnly for a Pi in a RetroFlag NESPi 4 case with the SAFE SHUTDOWN switch on the case's board set to ON.\n\nThe POWER button then shuts the Pi down cleanly (MySQL closes its files) before the case cuts power, and RESET does a clean reboot. It uses the kernel's own GPIO overlays in config.txt, with no script or daemon:\n - POWER (GPIO3) -> power key -> systemd clean poweroff\n - GPIO4 held high while running and dropped at the final poweroff, so the case cuts power\n - RESET (GPIO2) -> restart key -> clean reboot (plus a one-line udev rule)\n - case LED (GPIO14) on while running\n\nTakes effect after a reboot (listed at the end). Undo: remove the JustInCase block from config.txt and ${NESPI_UDEV_RULE}.\n\nIs this Pi in a NESPi 4 case with SAFE SHUTDOWN set to ON?" 24 78; then
+  if ! whiptail_tty --title "$WHIPTAIL_TITLE" --scrolltext --yesno "RetroFlag NESPi 4 safe shutdown\n\nOnly for a Pi in a RetroFlag NESPi 4 case with the SAFE SHUTDOWN switch on the case's board set to ON.\n\nThe POWER button then shuts the Pi down cleanly (MySQL closes its files) before the case cuts power, and RESET does a clean reboot. It uses the kernel's own GPIO overlays in config.txt, with no script or daemon:\n - POWER (GPIO3) -> power key -> systemd clean poweroff\n - GPIO4 held high while running and dropped at the final poweroff, so the case cuts power\n - RESET (GPIO2) -> restart key -> clean reboot (plus a one-line udev rule)\n - case LED (GPIO14) on while running\n\nTakes effect after a reboot (listed at the end). Undo: remove the JustInCase block from config.txt and ${NESPI_UDEV_RULE}.\n\nIs this Pi in a NESPi 4 case with SAFE SHUTDOWN set to ON?" 24 78; then
     echo -e "${YELLOW}#${RESET} Skipping the NESPi safe-shutdown setup.\\n"
     pi_prep_note "NESPi safe shutdown: skipped"
     return 0
@@ -1767,7 +1857,7 @@ pi_prep_status_label() {
 
 pi_prep_run_recommended() {
   local step
-  whiptail --title "$WHIPTAIL_TITLE" --yesno "Apply the recommended set?\n\n 1. Full update: apt full-upgrade + EEPROM/USB3 firmware (long on a first run)\n 2. GPU memory: gpu_mem=${PI_GPU_MEM_MB} (after a reboot)\n 3. Swap: zram in RAM instead of the SD swap file\n 4. Logs: journald in RAM, ${JOURNALD_RUNTIME_MAX} cap (system logs lost on reboot)\n 5. NESPi 4 case buttons (asks first whether this Pi is in the case)\n\nSteps already in place are skipped. Choose No to go back and pick steps one by one, with details and variants." 20 78 || return 1
+  whiptail_tty --title "$WHIPTAIL_TITLE" --yesno "Apply the recommended set?\n\n 1. Full update: apt full-upgrade + EEPROM/USB3 firmware (long on a first run)\n 2. GPU memory: gpu_mem=${PI_GPU_MEM_MB} (after a reboot)\n 3. Swap: zram in RAM instead of the SD swap file\n 4. Logs: journald in RAM, ${JOURNALD_RUNTIME_MAX} cap (system logs lost on reboot)\n 5. NESPi 4 case buttons (asks first whether this Pi is in the case)\n\nSteps already in place are skipped. Choose No to go back and pick steps one by one, with details and variants." 20 78 || return 1
   for step in "${PI_PREP_STEPS[@]}"; do
     "prep_step_${step}" recommended
   done
@@ -1816,7 +1906,7 @@ setup_pi_prep() {
       items+=("$step" "$(pi_prep_step_title "$step")  $(pi_prep_status_label "$(pi_prep_step_status "$step")")")
     done
     items+=("done" "Skip all / done: continue the installation")
-    choice="$(whiptail --title "$WHIPTAIL_TITLE" --default-item "$default_item" --menu "Raspberry Pi preparation (optional)\n\nStandard, reversible tweaks for a headless Pi 4 appliance. Pick a step to see what it does, apply the recommended set, or skip. Nothing changes without a confirmation, and the installer never reboots: anything that needs a reboot is listed at the end." 22 78 7 "${items[@]}" 3>&1 1>&2 2>&3)" || choice='done'
+    choice="$(whiptail_tty --title "$WHIPTAIL_TITLE" --default-item "$default_item" --menu "Raspberry Pi preparation (optional)\n\nStandard, reversible tweaks for a headless Pi 4 appliance. Pick a step to see what it does, apply the recommended set, or skip. Nothing changes without a confirmation, and the installer never reboots: anything that needs a reboot is listed at the end." 22 78 7 "${items[@]}" 3>&1 1>&2 2>&3)" || choice='done'
     case "$choice" in
       recommended) pi_prep_run_recommended && break ;;
       update|gpu|swap|logs|nespi) "prep_step_${choice}" ask; default_item='done' ;;
@@ -1849,6 +1939,7 @@ main() {
   check_is_aarch64
   check_is_bash
   check_has_sudo
+  start_install_log "$@"   # from here on, everything printed is also in the run log
   check_bundled_files
   ensure_dependencies_installed
   check_is_debug_mode

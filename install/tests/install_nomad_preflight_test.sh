@@ -21,6 +21,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALLER="${SCRIPT_DIR}/../install_nomad.sh"
 COMPOSE_FILE="${SCRIPT_DIR}/../management_compose.yaml"
 failures=0
+# Keep every run log the tests produce (including the full main() run below) out of /var/log.
+log_tmp="$(mktemp -d)"
+export JIC_INSTALL_LOG="${log_tmp}/default.log"
 
 fail() {
   printf 'not ok - %s\n' "$1"
@@ -629,6 +632,117 @@ else
   fail "dead-controller check runs with the pre-flight checks, before any question or the drive step"
 fi
 
+# Run log. log_child "<log path>" "<body>" [stdin]: sources the installer in a child bash, starts
+# the log as a local run of /src/install/install_nomad.sh, then runs BODY; combined terminal
+# output goes to ${log_tmp}/out.
+LOG_CHILD='source "$1"; JIC_INSTALL_LOG="$2"; INSTALL_SCRIPT_FILE=/src/install/install_nomad.sh
+  INSTALL_SRC_DIR=/src/install; PI_MODEL_FILE=/nonexistent; sudo() { "$@"; }; PATH="$3:$PATH"
+  start_install_log --debug; eval "$4"'
+log_child() {
+  bash -c "$LOG_CHILD" _ "$INSTALLER" "$1" "$fake_bin" "$2" > "${log_tmp}/out" 2>&1 < "${3:-/dev/null}"
+}
+run_log="${log_tmp}/run.log"
+log_child "$run_log" 'echo -e "${GREEN}#${RESET} to stdout"; echo "to stderr" >&2; exit 3'
+log_rc=$?
+log_lines=$(wc -l < "$run_log")
+if [[ "$log_rc" == 3 ]] &&
+   [[ "$(head -n 1 "$run_log")" == '========================================================================' ]] &&
+   grep -Eq '^JustInCase install run started [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8}' "$run_log" &&
+   grep -Fxq 'Invocation: local (bash /src/install/install_nomad.sh) args: --debug' "$run_log" &&
+   grep -Fxq 'Version:    installer 1.0.0' "$run_log" &&
+   grep -Fq 'Host:       ' "$run_log" && grep -Fq 'User:       ' "$run_log" &&
+   grep -Fxq '# to stdout' "$run_log" && grep -Fxq 'to stderr' "$run_log" &&
+   grep -Eq '^==== run ended .*, exit code 3 ====$' "$run_log" &&
+   ! grep -q $'\x1b' "$run_log"; then
+  pass "run log: header (date, invocation, version, host, user), stdout + stderr, exit-code footer, no colour codes"
+else
+  fail "run log: header (date, invocation, version, host, user), stdout + stderr, exit-code footer, no colour codes"
+  cat "$run_log" "${log_tmp}/out"
+fi
+if grep -Fq 'to stdout' "${log_tmp}/out" && grep -Fq 'to stderr' "${log_tmp}/out" &&
+   [[ "$(tail -n 1 "${log_tmp}/out")" == *"Install log: ${run_log} (${log_lines} lines from this run, starting at line 1)" ]]; then
+  pass "run log: the terminal still gets everything, and the last line gives the log path and line count"
+else
+  fail "run log: the terminal still gets everything, and the last line gives the log path and line count"
+  cat "${log_tmp}/out"
+fi
+log_child "$run_log" 'INSTALL_SCRIPT_FILE=""; install_log_header >> "$JIC_INSTALL_LOG"; echo second run'
+if [[ "$(grep -c '^JustInCase install run started' "$run_log")" == 3 ]] && grep -Fxq '# to stdout' "$run_log" &&
+   grep -Fq 'Invocation: piped (curl ... | sudo bash), companion files from https://' "$run_log" &&
+   grep -Fxq 'second run' "$run_log" && grep -Fq 'exit code 0 ====' "$run_log" &&
+   grep -Fq "starting at line $((log_lines + 1)))" "${log_tmp}/out"; then
+  pass "run log: later runs append (earlier runs kept); piped runs are labelled as piped"
+else
+  fail "run log: later runs append (earlier runs kept); piped runs are labelled as piped"
+  cat "$run_log" "${log_tmp}/out"
+fi
+
+# whiptail: the stub draws on stdout and answers on stderr, like the real one.
+wt_log="${log_tmp}/wt.log"
+log_child "$wt_log" 'whiptail() { echo "DIALOG $1"; [[ "$1" == --menu ]] && echo picked >&2; return 0; }
+  jic_log_tty="$2.tty"
+  choice="$(whiptail_tty --menu 3>&1 1>&2 2>&3)"; echo "choice=$choice"
+  whiptail_tty --yesno && echo "yesno=0"'
+if grep -Fxq 'choice=picked' "$wt_log" && grep -Fxq 'yesno=0' "$wt_log" &&
+   [[ "$(cat "${wt_log}.tty")" == $'DIALOG --menu\nDIALOG --yesno' ]] &&
+   ! grep -q DIALOG "$wt_log" && ! grep -q DIALOG "${log_tmp}/out"; then
+  pass "run log: whiptail draws on the terminal device (not the log), menu answers and yes/no codes unchanged"
+else
+  fail "run log: whiptail draws on the terminal device (not the log), menu answers and yes/no codes unchanged"
+  cat "$wt_log" "${wt_log}.tty" "${log_tmp}/out"
+fi
+if ( jic_log_tty=''; whiptail() { echo "DIALOG $1"; [[ "$1" == --menu ]] && echo picked >&2; return 0; }
+     [[ "$(whiptail_tty --yesno)" == 'DIALOG --yesno' && "$(whiptail_tty --menu 2>&1 >/dev/null)" == picked ]] ); then
+  pass "whiptail_tty is a plain pass-through when no run log is active"
+else
+  fail "whiptail_tty is a plain pass-through when no run log is active"
+fi
+printf 'yes\n' > "${log_tmp}/answer"
+log_child "${log_tmp}/read.log" 'read -r -p "Continue? " answer; echo "answer=$answer"' "${log_tmp}/answer"
+if grep -Fxq 'answer=yes' "${log_tmp}/read.log"; then
+  pass "run log: read prompts still take their answer from stdin"
+else
+  fail "run log: read prompts still take their answer from stdin"
+  cat "${log_tmp}/read.log" "${log_tmp}/out"
+fi
+
+log_child "${log_tmp}/no-such-dir/x.log" 'echo CONTINUED; echo "active=$jic_log_active"'
+log_rc=$?
+if [[ "$log_rc" == 0 ]] && grep -Fxq CONTINUED "${log_tmp}/out" && grep -Fxq 'active=false' "${log_tmp}/out" &&
+   [[ "$(grep -c 'Could not write the install log' "${log_tmp}/out")" == 1 ]] &&
+   ! grep -Fq 'Install log:' "${log_tmp}/out" && [[ ! -e "${log_tmp}/no-such-dir" ]]; then
+  pass "run log: an unwritable log path warns once and the install continues without a log"
+else
+  fail "run log: an unwritable log path warns once and the install continues without a log"
+  cat "${log_tmp}/out"
+fi
+
+log_child "${log_tmp}/crash.log" "is_raspberry_pi() { return 0; }; export FAKE_DMESG='$crash_log'; check_usb_controller_alive; echo CONTINUED"
+log_rc=$?
+if [[ "$log_rc" == 1 ]] && grep -Fq 'has crashed during this boot' "${log_tmp}/crash.log" &&
+   grep -Fq 'HC died; cleaning up' "${log_tmp}/crash.log" && grep -Fq 'exit code 1 ====' "${log_tmp}/crash.log" &&
+   ! grep -q CONTINUED "${log_tmp}/crash.log" &&
+   [[ "$(tail -n 1 "${log_tmp}/out")" == *"Install log: ${log_tmp}/crash.log ("* ]]; then
+  pass "run log: a crash-guard stop is in the log, and the stop output ends with the log path"
+else
+  fail "run log: a crash-guard stop is in the log, and the stop output ends with the log path"
+  cat "${log_tmp}/crash.log" "${log_tmp}/out"
+fi
+
+sudo_in_main=$(grep -n '^[[:space:]]*check_has_sudo$' <<< "$main_body" | cut -d: -f1)
+log_in_main=$(grep -n '^[[:space:]]*start_install_log "\$@"' <<< "$main_body" | cut -d: -f1)
+if [[ -n "$sudo_in_main" && -n "$log_in_main" && -n "$alive_in_main" ]] &&
+   (( sudo_in_main < log_in_main && log_in_main < alive_in_main )); then
+  pass "run log starts right after the root check, before the dead-controller check"
+else
+  fail "run log starts right after the root check, before the dead-controller check"
+fi
+if ! grep -vE '^[[:space:]]*#' "$INSTALLER" | grep -Eq '(^|[^_[:alnum:]])whiptail --'; then
+  pass "every whiptail dialog goes through whiptail_tty"
+else
+  fail "every whiptail dialog goes through whiptail_tty"
+fi
+
 # eeprom status classification (shared by the pre-format check and the Pi-prep update step).
 if [[ "$(printf 'BOOTLOADER: up to date\n' | eeprom_state_from_output 0)" == current ]] &&
    [[ "$(printf '*** UPDATE AVAILABLE ***\nBOOTLOADER: update available\n' | eeprom_state_from_output 1)" == available ]] &&
@@ -946,6 +1060,7 @@ else
 fi
 
 rm -f /tmp/nomad-preflight-test.out /tmp/nomad-preflight-main-test.out "$edge_compose"
+rm -rf "$log_tmp"
 
 if (( failures > 0 )); then
   printf '\n%d test(s) failed\n' "$failures"
