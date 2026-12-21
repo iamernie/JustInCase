@@ -153,6 +153,7 @@ router
     router.get('/benchmark', [SettingsController, 'benchmark'])
     router.get('/support', [SettingsController, 'support'])
     router.get('/advanced', [SettingsController, 'advanced'])
+    router.on('/fallback-hotspot').renderInertia('settings/fallback-hotspot') // JustInCase fork
   })
   .prefix('/settings')
 

@@ -8,6 +8,13 @@ import { ServiceSlim } from '../../types/services'
 import { FileEntry } from '../../types/files'
 import { AppAutoUpdateStatus, AutoUpdateStatus, CheckLatestVersionResult, ContentAutoUpdateStatus, SystemInformationResponse, SystemUpdateStatus } from '../../types/system'
 import { DownloadJobWithProgress, WikipediaState } from '../../types/downloads'
+import type {
+  FallbackHotspotCommand,
+  FallbackHotspotRequestResult,
+  FallbackHotspotSettings,
+  FallbackHotspotSettingsInput,
+  FallbackHotspotStatus,
+} from '../../types/fallback-hotspot'
 import type { Country, CountryCode, CountryGroup, MapExtractPreflight } from '../../types/maps'
 import { EmbedJobWithProgress, FileWarningsResult, StoredFileInfo } from '../../types/rag'
 import type { CategoryWithStatus, CollectionWithStatus, ContentUpdateCheckResult, CreatorPackWithStatus, ResourceUpdateInfo } from '../../types/collections'
@@ -653,6 +660,44 @@ class API {
       )
       return response.data
     })()
+  }
+
+  // Fallback Hotspot (JustInCase fork). Not wrapped in catchInternal: the settings page
+  // polls status quietly, shows 422 save errors inline, and maps 409/503 on commands to
+  // its own toasts, so HTTP errors propagate with the server's `message`.
+  async getFallbackHotspotStatus(): Promise<FallbackHotspotStatus> {
+    const response = await this.client.get<{ success: boolean; data: FallbackHotspotStatus }>(
+      '/system/fallback-hotspot/status'
+    )
+    return response.data.data
+  }
+
+  async getFallbackHotspotSettings(reveal: boolean = false): Promise<FallbackHotspotSettings> {
+    const response = await this.client.get<{ success: boolean; data: FallbackHotspotSettings }>(
+      '/system/fallback-hotspot/settings',
+      { params: reveal ? { reveal: 1 } : undefined }
+    )
+    return response.data.data
+  }
+
+  async updateFallbackHotspotSettings(payload: FallbackHotspotSettingsInput) {
+    const response = await this.client.put<{
+      success: boolean
+      message: string
+      data: { agent_reachable: boolean; agent_present: boolean; settings: FallbackHotspotSettings }
+    }>('/system/fallback-hotspot/settings', payload)
+    return response.data
+  }
+
+  async fallbackHotspotAction(cmd: FallbackHotspotCommand) {
+    const response = await this.client.post<{
+      success: boolean
+      message: string
+      data: Pick<FallbackHotspotRequestResult, 'accepted' | 'id' | 'reason'> & {
+        status: FallbackHotspotStatus
+      }
+    }>(`/system/fallback-hotspot/${cmd}`)
+    return response.data
   }
 
   async setServiceAutoUpdate(serviceName: string, enabled: boolean) {

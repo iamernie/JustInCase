@@ -12,6 +12,7 @@ import {
   IconMovie,
   IconSettings,
   IconWand,
+  IconWifi,
   IconZoom
 } from '@tabler/icons-react'
 import { usePage } from '@inertiajs/react'
@@ -54,6 +55,7 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
       icon: IconArrowBigUpLines,
       current: false,
     },
+    { name: 'Fallback Hotspot', href: '/settings/fallback-hotspot', icon: IconWifi, current: false },
     { name: 'System', href: '/settings/system', icon: IconSettings, current: false },
     { name: 'Advanced', href: '/settings/advanced', icon: IconAdjustments, current: false },
     { name: 'API Reference', href: '/reference', icon: IconCode, current: false },
