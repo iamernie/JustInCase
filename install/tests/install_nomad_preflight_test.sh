@@ -897,7 +897,7 @@ fake_curl() {
   name="${url##*/}"
   [[ "$name" == "${CURL_FAIL_FOR:-}" ]] && return 22
   if [[ "$name" == "${CURL_EMPTY_FOR:-}" ]]; then : > "$out"; return 0; fi
-  cp "${INSTALL_DIR_REAL}/${name}" "$out"
+  cp "${INSTALL_DIR_REAL}/${url#*/install/}" "$out"   # bundled entries may live in a subdirectory (fallback-hotspot/)
 }
 
 if ! installer_read_from_stdin && [[ "$(rerun_hint)" == "sudo bash install_nomad.sh" ]]; then
@@ -922,7 +922,7 @@ else
   fail "counts bundled files next to the script (all / none / no directory)"
 fi
 
-if [[ "${BUNDLED_FILES[*]}" == "management_compose.yaml start_nomad.sh stop_nomad.sh update_nomad.sh" ]]; then
+if [[ "${BUNDLED_FILES[*]}" == "management_compose.yaml start_nomad.sh stop_nomad.sh update_nomad.sh fallback-hotspot/jic-fallback-hotspot.py fallback-hotspot/justincase-fallback-hotspot.service" ]]; then
   pass "fetch list is the compose file plus the three helper scripts"
 else
   fail "fetch list is the compose file plus the three helper scripts"

@@ -1,0 +1,16 @@
+[Unit]
+Description=JustInCase fallback hotspot agent
+After=NetworkManager.service
+StartLimitIntervalSec=0
+# Deliberately no Requires= and no network-online.target: the agent must run without internet.
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /opt/justincase/fallback-hotspot/jic-fallback-hotspot.py --config /opt/justincase/net-shared/config.json
+Restart=always
+RestartSec=10
+TimeoutStopSec=60
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

@@ -147,6 +147,13 @@ uninstall_nomad() {
     echo "Removing legacy project-nomad_nomad-update-shared volume if it exists..."
     docker volume rm project-nomad_nomad-update-shared 2>/dev/null && echo "Volume removed." || echo "Volume already removed or not found."
 
+    # JustInCase: remove the fallback hotspot agent (its channel dir ${NOMAD_DIR}/net-shared goes with storage_cleanup)
+    echo "Stopping and removing the fallback hotspot agent if it exists..."
+    systemctl disable --now justincase-fallback-hotspot 2>/dev/null || true
+    rm -f /etc/systemd/system/justincase-fallback-hotspot.service
+    systemctl daemon-reload 2>/dev/null || true
+    rm -rf "${NOMAD_DIR}/fallback-hotspot"
+
     # Prompt user for storage cleanup and handle it if so
     storage_cleanup
 

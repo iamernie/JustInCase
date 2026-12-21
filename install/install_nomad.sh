@@ -36,7 +36,7 @@ NOMAD_DIR="/opt/justincase"
 # they are fetched from JIC_RAW_BASE_URL into a temp dir instead (see resolve_bundled_files).
 JIC_RAW_BASE_URL="${JIC_RAW_BASE_URL:-https://raw.githubusercontent.com/iamernie/JustInCase/main/install}"
 JIC_CURL_INSTALL_CMD="curl -fsSL ${JIC_RAW_BASE_URL}/install_nomad.sh | sudo bash"
-BUNDLED_FILES=(management_compose.yaml start_nomad.sh stop_nomad.sh update_nomad.sh)
+BUNDLED_FILES=(management_compose.yaml start_nomad.sh stop_nomad.sh update_nomad.sh fallback-hotspot/jic-fallback-hotspot.py fallback-hotspot/justincase-fallback-hotspot.service)
 # BASH_SOURCE[0] is empty when bash reads the script from stdin (curl | bash) and a pipe path
 # (/dev/fd/N) under bash <(curl ...); only a regular file has a usable sibling directory.
 INSTALL_SCRIPT_FILE="${BASH_SOURCE[0]:-}"
@@ -348,6 +348,7 @@ fetch_bundled_files() {
     exit 1
   fi
   trap cleanup_on_exit EXIT
+  mkdir -p "${fetched_files_dir}/fallback-hotspot"   # JustInCase: BUNDLED_FILES has entries in this subdirectory
   echo -e "${YELLOW}#${RESET} Companion files not found next to the installer; fetching them from ${JIC_RAW_BASE_URL} ...\\n"
   for f in "${BUNDLED_FILES[@]}"; do
     url="${JIC_RAW_BASE_URL}/${f}"
@@ -653,6 +654,58 @@ download_helper_scripts() {
   chmod +x "$update_script_path"
 
   echo -e "${GREEN}#${RESET} Helper scripts copied successfully to $start_script_path, $stop_script_path, and $update_script_path.\\n"
+}
+
+# JustInCase: Fallback Hotspot host agent (install/fallback-hotspot/). Creates the channel directory
+# the admin container bind-mounts at /app/net-shared (root-owned like ${NOMAD_DIR}/storage; the
+# admin container runs as root), copies the agent + unit and enables the unit. Optional feature:
+# failures warn and the install goes on. Re-runs overwrite the files and restart the unit; net-shared
+# and its config.json are never removed or reset.
+setup_fallback_hotspot() {
+  local src_dir agent_dir="${NOMAD_DIR}/fallback-hotspot" shared_dir="${NOMAD_DIR}/net-shared"
+  local unit_name='justincase-fallback-hotspot'
+  local unit_dst="/etc/systemd/system/${unit_name}.service"
+  local was_installed='false'
+  src_dir="$(dirname "$MANAGEMENT_COMPOSE_FILE_SRC")/fallback-hotspot"
+
+  echo -e "${YELLOW}#${RESET} Installing the fallback hotspot agent...\\n"
+  if ! sudo install -d -m 750 -o root -g root "$shared_dir"; then
+    echo -e "${YELLOW}#${RESET} Could not create ${shared_dir}; skipping the fallback hotspot agent.\\n"
+    return 0
+  fi
+  if ! sudo test -e "${shared_dir}/config.json"; then
+    printf '{"mode":"off"}\n' | sudo tee "${shared_dir}/config.json" > /dev/null
+    sudo chown root:root "${shared_dir}/config.json"
+    sudo chmod 640 "${shared_dir}/config.json"
+  fi
+
+  [[ -f "$unit_dst" ]] && was_installed='true'
+  # Root-owned directory and files: a root unit must not run code the install user can edit.
+  if ! sudo install -d -m 755 -o root -g root "$agent_dir" ||
+     ! sudo install -m 755 -o root -g root "${src_dir}/jic-fallback-hotspot.py" "${agent_dir}/jic-fallback-hotspot.py" ||
+     ! sudo install -m 644 -o root -g root "${src_dir}/${unit_name}.service" "${agent_dir}/${unit_name}.service"; then
+    echo -e "${YELLOW}#${RESET} Failed to copy the fallback hotspot agent from ${src_dir}; skipping it.\\n"
+    return 0
+  fi
+
+  if [[ ! -d /run/systemd/system ]] || ! command -v systemctl &> /dev/null; then
+    echo -e "${YELLOW}#${RESET} systemd is not running here; the fallback hotspot agent was copied to ${agent_dir} but not enabled.\\n"
+    return 0
+  fi
+  if [[ "$(current_uid)" -ne 0 ]] && ! sudo -n true 2>/dev/null; then
+    echo -e "${YELLOW}#${RESET} Not running as root; the fallback hotspot agent was copied to ${agent_dir} but not enabled.\\n"
+    return 0
+  fi
+  if ! sudo install -m 644 -o root -g root "${agent_dir}/${unit_name}.service" "$unit_dst" ||
+     ! sudo systemctl daemon-reload ||
+     ! sudo systemctl enable --now "$unit_name"; then
+    echo -e "${YELLOW}#${RESET} Could not enable ${unit_name}; check: systemctl status ${unit_name}\\n"
+    return 0
+  fi
+  if [[ "$was_installed" == 'true' ]]; then
+    sudo systemctl restart "$unit_name" || echo -e "${YELLOW}#${RESET} Could not restart ${unit_name}; check: systemctl status ${unit_name}\\n"
+  fi
+  echo -e "${GREEN}#${RESET} Fallback hotspot agent installed (mode off; configure it in Settings > Fallback Hotspot)\\n"
 }
 
 ###################################################################################################
@@ -2278,6 +2331,7 @@ main() {
   setup_pi_prep
   create_nomad_directory
   download_helper_scripts
+  setup_fallback_hotspot   # JustInCase: before the containers start, so Docker never creates net-shared itself
   download_management_compose_file "$preflight_compose_file"
   start_management_containers
   success_message

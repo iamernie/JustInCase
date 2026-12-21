@@ -42,10 +42,13 @@ services:
       - /opt/justincase/storage:/app/storage
       - /var/run/docker.sock:/var/run/docker.sock # Allows the admin service to communicate with the Host's Docker daemon
       - justincase-update-shared:/app/update-shared # Shared volume for update communication
+      - /opt/justincase/net-shared:/app/net-shared # Fallback Hotspot: JSON channel to the host agent (root-owned 750, created by the installer)
     environment:
       - NODE_ENV=production
       # JustInCase: no-AI build. Keeps the AI Assistant (Ollama/Qdrant) out of the catalog, setup wizard and benchmark.
       - JIC_NO_AI=true
+      # JustInCase: Fallback Hotspot channel directory inside the container (the net-shared volume above).
+      - HOTSPOT_SHARED_DIR=/app/net-shared
       # NOMAD_STORAGE_PATH should equal the host path of the /app/storage volume above. The admin
       # normally auto-detects that mount, so this is a fallback used only if the container can't be
       # inspected. Keep it in sync anyway so the fallback never sends child apps to the wrong place.
