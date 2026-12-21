@@ -30,9 +30,24 @@ GREEN='\033[1;32m' # Light Green.
 
 WHIPTAIL_TITLE="JustInCase (Project NOMAD) Installation"
 NOMAD_DIR="/opt/project-nomad"
-# JustInCase: the repo is private, so the install/ directory ships alongside this script and the
-# compose file + helper scripts are copied from it instead of downloaded from raw URLs.
-INSTALL_SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+# JustInCase: the compose file + helper scripts ("bundled files") are copied from the directory this
+# script lives in (repo-on-device flow). When they are not there, e.g. the single-curl install
+#   curl -fsSL https://raw.githubusercontent.com/iamernie/JustInCase/main/install/install_nomad.sh | sudo bash
+# they are fetched from JIC_RAW_BASE_URL into a temp dir instead (see resolve_bundled_files).
+JIC_RAW_BASE_URL="${JIC_RAW_BASE_URL:-https://raw.githubusercontent.com/iamernie/JustInCase/main/install}"
+JIC_CURL_INSTALL_CMD="curl -fsSL ${JIC_RAW_BASE_URL}/install_nomad.sh | sudo bash"
+BUNDLED_FILES=(management_compose.yaml start_nomad.sh stop_nomad.sh update_nomad.sh)
+# BASH_SOURCE[0] is empty when bash reads the script from stdin (curl | bash) and a pipe path
+# (/dev/fd/N) under bash <(curl ...); only a regular file has a usable sibling directory.
+INSTALL_SCRIPT_FILE="${BASH_SOURCE[0]:-}"
+if [[ -n "$INSTALL_SCRIPT_FILE" && -f "$INSTALL_SCRIPT_FILE" ]]; then
+  INSTALL_SRC_DIR="$(cd "$(dirname "$INSTALL_SCRIPT_FILE")" && pwd)"
+else
+  INSTALL_SRC_DIR=''
+fi
+bundled_files_mode='local'   # local | fetched
+fetched_files_dir=''
+# Default paths for the repo-on-device flow; check_bundled_files re-points them (or fetches).
 MANAGEMENT_COMPOSE_FILE_SRC="${INSTALL_SRC_DIR}/management_compose.yaml"
 START_SCRIPT_SRC="${INSTALL_SRC_DIR}/start_nomad.sh"
 STOP_SCRIPT_SRC="${INSTALL_SRC_DIR}/stop_nomad.sh"
@@ -107,14 +122,40 @@ NOMAD_ART
   echo -e "${GREEN}#########################################################################${RESET}\n"
 }
 
+# True when bash is reading this script from stdin (curl ... | sudo bash) rather than from a file.
+installer_read_from_stdin() {
+  [[ -z "$INSTALL_SCRIPT_FILE" ]]
+}
+
+current_uid() {
+  echo "${EUID:-$(id -u)}"
+}
+
+# How to (re)run the installer correctly, for error messages.
+rerun_hint() {
+  if installer_read_from_stdin; then
+    printf '%s' "$JIC_CURL_INSTALL_CMD"
+  else
+    printf 'sudo bash %s' "$(basename "$INSTALL_SCRIPT_FILE")"
+  fi
+}
+
 check_has_sudo() {
+  # Piped installs must run as root: every sudo inside would otherwise need a password prompt
+  # while stdin is the script itself.
+  if installer_read_from_stdin && [[ "$(current_uid)" -ne 0 ]]; then
+    header_red
+    echo -e "${RED}#${RESET} The piped installer must run as root. Pipe it into 'sudo bash', not 'bash':\\n"
+    echo -e "${RED}#${RESET}   ${JIC_CURL_INSTALL_CMD}"
+    exit 1
+  fi
   if sudo -n true 2>/dev/null; then
     echo -e "${GREEN}#${RESET} User has sudo permissions.\\n"
   else
     echo "User does not have sudo permissions"
     header_red
     echo -e "${RED}#${RESET} This script requires sudo permissions to run. Please run the script with sudo.\\n"
-    echo -e "${RED}#${RESET} For example: sudo bash $(basename "$0")"
+    echo -e "${RED}#${RESET} For example: $(rerun_hint)"
     exit 1
   fi
 }
@@ -123,7 +164,7 @@ check_is_bash() {
   if [[ -z "$BASH_VERSION" ]]; then
     header_red
     echo -e "${RED}#${RESET} This script requires bash to run. Please run the script using bash.\\n"
-    echo -e "${RED}#${RESET} For example: bash $(basename "$0")"
+    echo -e "${RED}#${RESET} For example: $(rerun_hint)"
     exit 1
   fi
     echo -e "${GREEN}#${RESET} This script is running in bash.\\n"
@@ -157,15 +198,101 @@ check_is_aarch64() {
   echo -e "${GREEN}#${RESET} Architecture check passed (${arch}).\\n"
 }
 
-check_bundled_files() {
-  local f
-  for f in "$MANAGEMENT_COMPOSE_FILE_SRC" "$START_SCRIPT_SRC" "$STOP_SCRIPT_SRC" "$UPDATE_SCRIPT_SRC"; do
-    if [[ ! -f "$f" ]]; then
-      echo -e "${RED}#${RESET} Missing bundled file: ${f}"
-      echo -e "${RED}#${RESET} Run this installer from inside the repo's install/ directory (it ships alongside the script)."
+# Points the *_SRC paths at DIR (the script's own directory, or the fetch temp dir).
+set_bundled_file_paths() {
+  local dir="$1"
+  MANAGEMENT_COMPOSE_FILE_SRC="${dir}/management_compose.yaml"
+  START_SCRIPT_SRC="${dir}/start_nomad.sh"
+  STOP_SCRIPT_SRC="${dir}/stop_nomad.sh"
+  UPDATE_SCRIPT_SRC="${dir}/update_nomad.sh"
+}
+
+# Prints how many of BUNDLED_FILES exist in DIR (0 for an empty DIR).
+count_bundled_files_in() {
+  local dir="$1" f n=0
+  if [[ -n "$dir" ]]; then
+    for f in "${BUNDLED_FILES[@]}"; do
+      [[ -f "${dir}/${f}" ]] && n=$((n + 1))
+    done
+  fi
+  echo "$n"
+}
+
+# Removes everything the installer created in /tmp. Registered as the EXIT trap.
+cleanup_on_exit() {
+  cleanup_preflight_compose_file
+  if [[ -n "$fetched_files_dir" && -d "$fetched_files_dir" ]]; then
+    rm -rf "$fetched_files_dir"
+  fi
+}
+
+# Downloads URL to DEST with curl (or wget). Fails on HTTP errors and on an empty body.
+fetch_url_to_file() {
+  local url="$1" dest="$2"
+  if command -v curl &> /dev/null; then
+    curl -fsSL --retry 3 --connect-timeout 15 -o "$dest" "$url" || return 1
+  elif command -v wget &> /dev/null; then
+    wget -q --tries=3 --timeout=15 -O "$dest" "$url" || return 1
+  else
+    return 1
+  fi
+  [[ -s "$dest" ]]
+}
+
+# Fetches every bundled file from JIC_RAW_BASE_URL into a fresh temp dir and points the *_SRC
+# paths at it. Exits loudly on the first failure (the temp dir is removed by the EXIT trap).
+fetch_bundled_files() {
+  local f url
+  if ! command -v curl &> /dev/null && ! command -v wget &> /dev/null; then
+    header_red
+    echo -e "${RED}#${RESET} The installer's companion files are not next to it, and neither curl nor wget is installed to fetch them."
+    echo -e "${RED}#${RESET} Install curl (sudo apt-get install -y curl) and run again: ${JIC_CURL_INSTALL_CMD}"
+    exit 1
+  fi
+  if ! fetched_files_dir="$(mktemp -d "${TMPDIR:-/tmp}/justincase-install.XXXXXX")"; then
+    echo -e "${RED}#${RESET} Could not create a temporary directory for the installer's companion files."
+    exit 1
+  fi
+  trap cleanup_on_exit EXIT
+  echo -e "${YELLOW}#${RESET} Companion files not found next to the installer; fetching them from ${JIC_RAW_BASE_URL} ...\\n"
+  for f in "${BUNDLED_FILES[@]}"; do
+    url="${JIC_RAW_BASE_URL}/${f}"
+    if ! fetch_url_to_file "$url" "${fetched_files_dir}/${f}"; then
+      header_red
+      echo -e "${RED}#${RESET} Failed to download ${url}"
+      echo -e "${RED}#${RESET} Check the Pi's internet connection and DNS (try: curl -fsSI ${url}), then run again."
+      echo -e "${RED}#${RESET} Nothing has been installed or changed yet."
       exit 1
     fi
+    echo -e "${GREEN}#${RESET}   fetched ${f}"
   done
+  bundled_files_mode='fetched'
+  set_bundled_file_paths "$fetched_files_dir"
+  echo -e "\\n${GREEN}#${RESET} Companion files downloaded.\\n"
+}
+
+# Local mode (all bundled files next to the script) is preferred and unchanged. With none of them
+# there (piped install, or a lone downloaded script) they are fetched. A partial set means a broken
+# checkout, which is reported rather than silently papered over with files from main.
+check_bundled_files() {
+  local present f
+  present="$(count_bundled_files_in "$INSTALL_SRC_DIR")"
+  if (( present == ${#BUNDLED_FILES[@]} )); then
+    bundled_files_mode='local'
+    set_bundled_file_paths "$INSTALL_SRC_DIR"
+    return 0
+  fi
+  if (( present == 0 )); then
+    fetch_bundled_files
+    return 0
+  fi
+  for f in "${BUNDLED_FILES[@]}"; do
+    if [[ ! -f "${INSTALL_SRC_DIR}/${f}" ]]; then
+      echo -e "${RED}#${RESET} Missing bundled file: ${INSTALL_SRC_DIR}/${f}"
+    fi
+  done
+  echo -e "${RED}#${RESET} The install/ directory next to this script is incomplete. Restore it (git checkout -- install/) or use: ${JIC_CURL_INSTALL_CMD}"
+  exit 1
 }
 
 ensure_dependencies_installed() {
@@ -1566,7 +1693,7 @@ main() {
   get_local_ip
 
   preflight_compose_file=$(mktemp)
-  trap cleanup_preflight_compose_file EXIT
+  trap cleanup_on_exit EXIT
   if ! cat "$MANAGEMENT_COMPOSE_FILE_SRC" > "$preflight_compose_file"; then
     echo -e "${RED}#${RESET} Failed to read the bundled management compose file for host preflight checks."
     exit 1
@@ -1582,7 +1709,24 @@ main() {
   success_message
 }
 
+# Under `curl ... | sudo bash`, bash reads this script from stdin, so any prompt (read, whiptail)
+# would consume script text instead of keystrokes. Run main with stdin from the terminal and exit
+# explicitly so bash never reads further "script" from it. Everything above is function definitions,
+# so a truncated download cannot run a half-defined installer.
+run_main_from_stdin_script() {
+  if ! { : < /dev/tty; } 2> /dev/null; then
+    echo -e "${RED}#${RESET} The installer asks questions, but there is no terminal to ask them on (/dev/tty is unavailable)."
+    echo -e "${RED}#${RESET} Run it from an interactive SSH or console session: ${JIC_CURL_INSTALL_CMD}"
+    exit 1
+  fi
+  main "$@" < /dev/tty
+}
+
 if [ "${BASH_SOURCE:-$0}" = "$0" ]; then
+  if installer_read_from_stdin; then
+    run_main_from_stdin_script "$@"
+    exit $?
+  fi
   main "$@"
 fi
 

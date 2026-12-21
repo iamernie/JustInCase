@@ -507,6 +507,159 @@ else
   fail "queued reboots are summarized (also at the end of the install), silent when none"
 fi
 
+###################################################################################################
+# Single-curl mode: bundled-file resolution, fetch fallback, piped-execution guards.
+###################################################################################################
+INSTALL_DIR_REAL="$(cd "${SCRIPT_DIR}/.." && pwd)"
+fetch_tmp_root=$(mktemp -d)
+curl_log="${fetch_tmp_root}/curl.log"
+# curl stub: "downloads" from the repo's install/ dir by URL basename, logs each URL.
+# CURL_FAIL_FOR=<name> fails that file; CURL_EMPTY_FOR=<name> serves it empty.
+fake_curl() {
+  local out='' url='' name
+  while (( $# )); do
+    case "$1" in
+      -o) out="$2"; shift 2 ;;
+      --retry|--connect-timeout) shift 2 ;;
+      -*) shift ;;
+      *) url="$1"; shift ;;
+    esac
+  done
+  printf '%s\n' "$url" >> "$curl_log"
+  name="${url##*/}"
+  [[ "$name" == "${CURL_FAIL_FOR:-}" ]] && return 22
+  if [[ "$name" == "${CURL_EMPTY_FOR:-}" ]]; then : > "$out"; return 0; fi
+  cp "${INSTALL_DIR_REAL}/${name}" "$out"
+}
+
+if ! installer_read_from_stdin && [[ "$(rerun_hint)" == "sudo bash install_nomad.sh" ]]; then
+  pass "sourced from a file: not treated as piped, rerun hint names the script"
+else
+  fail "sourced from a file: not treated as piped, rerun hint names the script"
+fi
+
+if ( INSTALL_SCRIPT_FILE=''; installer_read_from_stdin &&
+     [[ "$(rerun_hint)" == "curl -fsSL https://raw.githubusercontent.com/iamernie/JustInCase/main/install/install_nomad.sh | sudo bash" ]] ); then
+  pass "piped: rerun hint is the exact single-curl command"
+else
+  fail "piped: rerun hint is the exact single-curl command"
+fi
+
+if [[ "$INSTALL_SRC_DIR" == "$INSTALL_DIR_REAL" ]] &&
+   [[ "$(count_bundled_files_in "$INSTALL_DIR_REAL")" == "${#BUNDLED_FILES[@]}" ]] &&
+   [[ "$(count_bundled_files_in "$fetch_tmp_root")" == 0 ]] &&
+   [[ "$(count_bundled_files_in '')" == 0 ]]; then
+  pass "counts bundled files next to the script (all / none / no directory)"
+else
+  fail "counts bundled files next to the script (all / none / no directory)"
+fi
+
+if [[ "${BUNDLED_FILES[*]}" == "management_compose.yaml start_nomad.sh stop_nomad.sh update_nomad.sh" ]]; then
+  pass "fetch list is the compose file plus the three helper scripts"
+else
+  fail "fetch list is the compose file plus the three helper scripts"
+fi
+
+if ( : > "$curl_log"
+     curl() { fake_curl "$@"; }
+     check_bundled_files >/dev/null
+     [[ "$bundled_files_mode" == local && -z "$fetched_files_dir" ]] &&
+     [[ "$MANAGEMENT_COMPOSE_FILE_SRC" == "${INSTALL_DIR_REAL}/management_compose.yaml" ]] &&
+     [[ "$UPDATE_SCRIPT_SRC" == "${INSTALL_DIR_REAL}/update_nomad.sh" ]] &&
+     [[ ! -s "$curl_log" ]] ); then
+  pass "files next to the script: local mode, nothing fetched"
+else
+  fail "files next to the script: local mode, nothing fetched"
+fi
+
+partial_dir="${fetch_tmp_root}/partial"
+mkdir -p "$partial_dir"
+cp "${INSTALL_DIR_REAL}/management_compose.yaml" "$partial_dir/"
+assert_failure_with "partial install/ directory is refused, not silently fetched" "install/ directory next to this script is incomplete" \
+  bash -c 'source "$1"; INSTALL_SRC_DIR="$2"; curl() { exit 99; }; check_bundled_files' _ "$INSTALLER" "$partial_dir"
+
+if ( : > "$curl_log"
+     TMPDIR="$fetch_tmp_root"; INSTALL_SRC_DIR=''
+     curl() { fake_curl "$@"; }
+     check_bundled_files >/dev/null
+     ok=true
+     [[ "$bundled_files_mode" == fetched && "$fetched_files_dir" == "${fetch_tmp_root}"/justincase-install.* ]] || ok=false
+     for f in "${BUNDLED_FILES[@]}"; do
+       cmp -s "${fetched_files_dir}/${f}" "${INSTALL_DIR_REAL}/${f}" || ok=false
+       grep -Fxq "https://raw.githubusercontent.com/iamernie/JustInCase/main/install/${f}" "$curl_log" || ok=false
+     done
+     [[ "$MANAGEMENT_COMPOSE_FILE_SRC" == "${fetched_files_dir}/management_compose.yaml" &&
+        "$START_SCRIPT_SRC" == "${fetched_files_dir}/start_nomad.sh" &&
+        "$STOP_SCRIPT_SRC" == "${fetched_files_dir}/stop_nomad.sh" &&
+        "$UPDATE_SCRIPT_SRC" == "${fetched_files_dir}/update_nomad.sh" ]] || ok=false
+     [[ "$(trap -p EXIT)" == *cleanup_on_exit* ]] || ok=false
+     d="$fetched_files_dir"; cleanup_on_exit; [[ ! -e "$d" ]] || ok=false
+     trap - EXIT
+     $ok ); then
+  pass "no files next to the script: fetches each from raw.githubusercontent.com into a temp dir, cleaned on exit"
+else
+  fail "no files next to the script: fetches each from raw.githubusercontent.com into a temp dir, cleaned on exit"
+fi
+
+if ( : > "$curl_log"; TMPDIR="$fetch_tmp_root"; INSTALL_SRC_DIR=''
+     JIC_RAW_BASE_URL='https://example.invalid/branch/install'
+     curl() { fake_curl "$@"; }
+     check_bundled_files >/dev/null; cleanup_on_exit; trap - EXIT
+     grep -Fxq 'https://example.invalid/branch/install/start_nomad.sh' "$curl_log" ); then
+  pass "JIC_RAW_BASE_URL overrides the fetch location"
+else
+  fail "JIC_RAW_BASE_URL overrides the fetch location"
+fi
+
+# Fetch failures run in a child bash so the installer's real exit (and its EXIT trap) fire.
+export -f fake_curl
+export INSTALL_DIR_REAL curl_log
+FETCH_CHILD='source "$1"; curl() { fake_curl "$@"; }; INSTALL_SRC_DIR=""; check_bundled_files'
+assert_failure_with "failed fetch names the URL and exits" \
+  "Failed to download https://raw.githubusercontent.com/iamernie/JustInCase/main/install/update_nomad.sh" \
+  env TMPDIR="$fetch_tmp_root" CURL_FAIL_FOR=update_nomad.sh bash -c "$FETCH_CHILD" _ "$INSTALLER"
+assert_failure_with "empty download counts as a failed fetch" \
+  "Failed to download https://raw.githubusercontent.com/iamernie/JustInCase/main/install/stop_nomad.sh" \
+  env TMPDIR="$fetch_tmp_root" CURL_EMPTY_FOR=stop_nomad.sh bash -c "$FETCH_CHILD" _ "$INSTALLER"
+if ! compgen -G "${fetch_tmp_root}/justincase-install.*" > /dev/null; then
+  pass "temp dir is removed when a fetch fails"
+else
+  fail "temp dir is removed when a fetch fails"
+  ls -d "${fetch_tmp_root}"/justincase-install.*
+fi
+
+assert_failure_with "no curl or wget: explains how to get curl" "neither curl nor wget is installed" \
+  bash -c 'source "$1"; command() { if [[ "$1" == -v && ( "$2" == curl || "$2" == wget ) ]]; then return 1; fi; builtin command "$@"; }
+           INSTALL_SRC_DIR=""; check_bundled_files' _ "$INSTALLER"
+
+assert_failure_with "piped as non-root: refuses and shows the sudo bash form" "must run as root" \
+  bash -c 'source "$1"; INSTALL_SCRIPT_FILE=""; current_uid() { echo 1000; }; check_has_sudo' _ "$INSTALLER"
+assert_success "piped as root: passes the root check" \
+  bash -c 'source "$1"; INSTALL_SCRIPT_FILE=""; current_uid() { echo 0; }; sudo() { return 0; }; check_has_sudo' _ "$INSTALLER"
+
+# Real piped execution (bash reading the script from stdin), detached from any terminal:
+# the guard must route to the /dev/tty wrapper, refuse cleanly, and run nothing else.
+if command -v setsid > /dev/null; then
+  piped_out=$(setsid bash < "$INSTALLER" 2>&1)
+  piped_status=$?
+  if [[ "$piped_status" -ne 0 ]] && grep -Fq "no terminal to ask them on" <<< "$piped_out" &&
+     ! grep -Fq "Debian-based" <<< "$piped_out"; then
+    pass "bash reading the script from stdin without a terminal stops before any check runs"
+  else
+    fail "bash reading the script from stdin without a terminal stops before any check runs"
+    printf '%s\n' "$piped_out"
+  fi
+else
+  pass "bash reading the script from stdin without a terminal (skipped: no setsid)"
+fi
+
+if grep -Fq 'main "$@" < /dev/tty' "$INSTALLER" && grep -Eq '^[[:space:]]+exit \$\?$' "$INSTALLER"; then
+  pass "piped run feeds main from /dev/tty and exits before bash reads more script"
+else
+  fail "piped run feeds main from /dev/tty and exits before bash reads more script"
+fi
+rm -rf "$fetch_tmp_root"
+
 side_effect_dir=$(mktemp -d)
 rmdir "$side_effect_dir"
 (
