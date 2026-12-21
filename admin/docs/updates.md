@@ -2,6 +2,8 @@
 
 JustInCase works best when it's kept current while you have internet, so it's ready with the latest software and content the next time you go offline. This page explains what can be updated, how to do it on demand, and how to let JustInCase handle it for you automatically.
 
+**Versioning:** JustInCase versions start at 1.0.0 and follow semantic versioning. The upstream Project NOMAD version the fork is based on is recorded in the [release notes](/docs/release-notes).
+
 ---
 
 ## The three kinds of updates

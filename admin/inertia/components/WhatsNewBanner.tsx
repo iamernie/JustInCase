@@ -15,14 +15,12 @@ import Alert from '~/components/Alert'
  * `highlights`. No schema or migration needed.
  */
 const WHATS_NEW = {
-  version: '1.34',
-  title: "What's new in v1.34",
+  version: '1.0',
+  title: 'Welcome to JustInCase',
   highlights: [
-    'Creator Packs - install curated video packs from your favorite creators and watch them fully offline.',
-    'Medication Reference - offline FDA drug-label lookup for quick, reliable medication information.',
-    'Benchmark Score v2 - a rebuilt scoring model, with live telemetry while the test runs and your score revealed at the end.',
-    'NOMAD.md - give your AI assistant standing instructions it follows in every conversation.',
-    'Knowledge Base collections - group what the assistant searches by subject, so answers stay on topic.',
+    'JustInCase is the offline knowledge server for Raspberry Pi 4.',
+    'Wikipedia, maps and notes work without internet.',
+    'See the release notes for what is in v1.0.',
   ],
 }
 

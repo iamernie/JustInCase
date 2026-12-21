@@ -5,10 +5,10 @@ name: Build Primary Docker Image
 #   - push to main touching image inputs -> :main and :sha-<short>   (compose pins :main)
 #       Only files that end up in the image count (paths below). README, docs/, install scripts,
 #       other workflows, etc. do NOT rebuild.
-#   - push of a fork release tag v<semver>-jic<...> (e.g. v1.35.3-jic.1)
-#                       -> :1.35.3-jic.1, :v1.35.3-jic.1 and :sha-<short>   (never :latest)
-#       This is how a known-good image gets a permanent name. The pattern requires "-jic" so
-#       syncing upstream's plain v* tags (v1.36.0, ...) into the fork never starts a build.
+#   - push of a release tag matching exactly vX.Y.Z (e.g. v1.0.0)
+#                       -> :1.0.0, :v1.0.0 and :sha-<short>   (never :latest)
+#       This is how a known-good image gets a permanent name. Upstream's tags are never pushed to
+#       this repository, and a guard step fails the run for any tag that is not exactly vX.Y.Z.
 #   - workflow_dispatch -> :<version>, :v<version> (+ :latest if requested), plus :<branch> and
 #       :sha-<short>, as before
 # GitHub does not evaluate path filters for tag pushes, so a tag always builds.
@@ -20,7 +20,7 @@ name: Build Primary Docker Image
 on:
   push:
     branches: [main]
-    tags: ['v*-jic*']
+    tags: ['v[0-9]*.[0-9]*.[0-9]*']
     # Everything the Dockerfile reads (keep in sync with its ADD/COPY lines). README.md is also
     # copied into the image but deliberately excluded: the in-image copy refreshes on the next real build.
     paths:
@@ -84,9 +84,10 @@ jobs:
           else
             v="$(jq -r .version package.json)"
           fi
-          # Docker tags allow [A-Za-z0-9_.-]; require a semver core so a typo fails here, not in merge.
-          if [[ ! "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9_.-]+)?$ ]]; then
-            echo "::error::'${v}' is not a usable version (expected e.g. 1.35.3 or 1.35.3-jic.1)"
+          # Guard: tags, manual input and package.json must be a plain X.Y.Z (no hyphen or suffix),
+          # so a stray tag (e.g. an upstream pre-release) or a typo fails here, not in merge.
+          if [[ ! "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'${v}' is not a usable version (expected e.g. 1.0.0)"
             exit 1
           fi
           echo "Resolved version ${v} (event=${EVENT_NAME}, ref=${REF_TYPE}/${REF_NAME}, versioned=${versioned})"
