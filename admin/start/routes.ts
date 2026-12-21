@@ -22,6 +22,7 @@ import OpenApiController from '#controllers/openapi_controller'
 import RagController from '#controllers/rag_controller'
 import SettingsController from '#controllers/settings_controller'
 import SupplyDepotController from '#controllers/supply_depot_controller'
+import SyncVaultController from '#controllers/sync_vault_controller'
 import SystemController from '#controllers/system_controller'
 import CollectionUpdatesController from '#controllers/collection_updates_controller'
 import CreatorPacksController from '#controllers/creator_packs_controller'
@@ -96,6 +97,15 @@ import {
   fallbackHotspotSettingsQueryValidator,
   updateFallbackHotspotSettingsValidator,
 } from '#validators/fallbackHotspot'
+import {
+  createSyncVaultJobValidator,
+  createSyncVaultRemoteValidator,
+  deleteSyncVaultJobQueryValidator,
+  restoreSyncVaultFileValidator,
+  syncVaultIdParamsValidator,
+  updateSyncVaultJobValidator,
+  updateSyncVaultRemoteValidator,
+} from '#validators/syncVault'
 
 transmit.registerRoutes()
 
@@ -154,6 +164,7 @@ router
     router.get('/support', [SettingsController, 'support'])
     router.get('/advanced', [SettingsController, 'advanced'])
     router.on('/fallback-hotspot').renderInertia('settings/fallback-hotspot') // JustInCase fork
+    router.on('/sync-vault').renderInertia('settings/sync-vault') // JustInCase fork
   })
   .prefix('/settings')
 
@@ -712,6 +723,98 @@ router
     documented(router.post('/fallback-hotspot/check', [FallbackHotspotController, 'check']), {
       summary: 'Run a fallback hotspot connectivity check now',
       tags: ['system'],
+    })
+    // Sync Vault (JustInCase fork)
+    documented(router.get('/sync-vault/overview', [SyncVaultController, 'overview']), {
+      summary: 'Get Sync Vault jobs, latest runs, queue, disk and trash size',
+      tags: ['system'],
+    })
+    documented(router.get('/sync-vault/remotes', [SyncVaultController, 'listRemotes']), {
+      summary: 'List Sync Vault sources (passwords are never returned)',
+      tags: ['system'],
+    })
+    documented(router.post('/sync-vault/remotes', [SyncVaultController, 'createRemote']), {
+      summary: 'Add a Sync Vault source',
+      tags: ['system'],
+      request: createSyncVaultRemoteValidator,
+    })
+    documented(router.put('/sync-vault/remotes/:id', [SyncVaultController, 'updateRemote']), {
+      summary: 'Edit a Sync Vault source (a blank password keeps the stored one)',
+      tags: ['system'],
+      params: syncVaultIdParamsValidator,
+      request: updateSyncVaultRemoteValidator,
+    })
+    documented(router.delete('/sync-vault/remotes/:id', [SyncVaultController, 'deleteRemote']), {
+      summary: 'Remove a Sync Vault source (refused while a job uses it)',
+      tags: ['system'],
+      params: syncVaultIdParamsValidator,
+    })
+    documented(router.post('/sync-vault/remotes/:id/test', [SyncVaultController, 'testRemote']), {
+      summary: 'Test the connection to a Sync Vault source',
+      tags: ['system'],
+      params: syncVaultIdParamsValidator,
+    })
+    documented(router.post('/sync-vault/remotes/:id/oauth/start', [SyncVaultController, 'oauthStart']), {
+      summary: 'Start the sign-in for a Sync Vault source (not implemented yet)',
+      tags: ['system'],
+      params: syncVaultIdParamsValidator,
+    })
+    documented(router.post('/sync-vault/remotes/:id/oauth/finish', [SyncVaultController, 'oauthFinish']), {
+      summary: 'Finish the sign-in for a Sync Vault source (not implemented yet)',
+      tags: ['system'],
+      params: syncVaultIdParamsValidator,
+    })
+    documented(router.get('/sync-vault/jobs', [SyncVaultController, 'listJobs']), {
+      summary: 'List Sync Vault jobs',
+      tags: ['system'],
+    })
+    documented(router.post('/sync-vault/jobs', [SyncVaultController, 'createJob']), {
+      summary: 'Add a Sync Vault job',
+      tags: ['system'],
+      request: createSyncVaultJobValidator,
+    })
+    documented(router.put('/sync-vault/jobs/:id', [SyncVaultController, 'updateJob']), {
+      summary: 'Edit a Sync Vault job',
+      tags: ['system'],
+      params: syncVaultIdParamsValidator,
+      request: updateSyncVaultJobValidator,
+    })
+    documented(router.delete('/sync-vault/jobs/:id', [SyncVaultController, 'deleteJob']), {
+      summary: 'Remove a Sync Vault job (delete_files=1 also removes its files)',
+      tags: ['system'],
+      params: syncVaultIdParamsValidator,
+      query: deleteSyncVaultJobQueryValidator,
+    })
+    documented(router.post('/sync-vault/jobs/:id/run', [SyncVaultController, 'runJob']), {
+      summary: 'Run a Sync Vault job now (409 when already queued or running)',
+      tags: ['system'],
+      params: syncVaultIdParamsValidator,
+    })
+    documented(router.post('/sync-vault/jobs/:id/cancel', [SyncVaultController, 'cancelJob']), {
+      summary: "Cancel a Sync Vault job's queued or running run",
+      tags: ['system'],
+      params: syncVaultIdParamsValidator,
+    })
+    documented(router.get('/sync-vault/jobs/:id/runs', [SyncVaultController, 'listRuns']), {
+      summary: 'List the runs of a Sync Vault job (newest first, at most 30)',
+      tags: ['system'],
+      params: syncVaultIdParamsValidator,
+    })
+    documented(router.get('/sync-vault/runs/:id/log', [SyncVaultController, 'runLog']), {
+      summary: 'Get the last 400 lines of a Sync Vault run log',
+      tags: ['system'],
+      params: syncVaultIdParamsValidator,
+    })
+    documented(router.get('/sync-vault/jobs/:id/removed', [SyncVaultController, 'listRemoved']), {
+      summary: 'List the files a Sync Vault job recently removed',
+      tags: ['system'],
+      params: syncVaultIdParamsValidator,
+    })
+    documented(router.post('/sync-vault/jobs/:id/removed/restore', [SyncVaultController, 'restore']), {
+      summary: 'Restore a removed file to _restored',
+      tags: ['system'],
+      params: syncVaultIdParamsValidator,
+      request: restoreSyncVaultFileValidator,
     })
   })
   .prefix('/api/system')

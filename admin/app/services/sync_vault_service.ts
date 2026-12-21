@@ -756,7 +756,7 @@ function passwordOf(value: unknown): string | null {
   if (value === undefined || value === null || value === '') return null
   if (typeof value !== 'string')
     throw new SyncVaultError('invalid', 'Password must be text.', 'password')
-  if (value.length > 256) throw new SyncVaultError('invalid', 'Password is too long.', 'password')
+  if (value.length > 1024) throw new SyncVaultError('invalid', 'Password is too long.', 'password')
   if (hasControl(value)) {
     throw new SyncVaultError('invalid', 'Password must not contain control characters.', 'password')
   }
