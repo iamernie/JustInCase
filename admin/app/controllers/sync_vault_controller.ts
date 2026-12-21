@@ -98,14 +98,32 @@ export default class SyncVaultController {
     })
   }
 
-  /** S7: starts the sign-in container and returns the authorize URL. */
-  async oauthStart({ response }: HttpContext) {
-    return response.status(501).send({ success: false, error: 'not_implemented' })
+  /**
+   * Start the sign-in (OneDrive, Dropbox, Google Drive): returns `{ url, hint }`.
+   * 400 for other kinds, 502 when rclone printed no link (with its last lines, scrubbed).
+   */
+  async oauthStart({ request, response }: HttpContext) {
+    return this.handle(response, 'Failed to start the sign-in', async () => {
+      const id = await this.idOf(request)
+      const { service } = await syncVaultContext()
+      return this.ok(response, await service.startSignIn(id), 'Sign-in started.')
+    })
   }
 
-  /** S7: takes `{ redirect_url }` or `{ token }` and writes the token into the config. */
-  async oauthFinish({ response }: HttpContext) {
-    return response.status(501).send({ success: false, error: 'not_implemented' })
+  /**
+   * Finish the sign-in with `{ redirect_url }` (http://127.0.0.1:53682/?code=…)
+   * or `{ token }`. There is no vine validator for this body: both fields are
+   * checked by the service (validateSigninRedirect, parseTokenInput), and only
+   * these two keys are read. Returns the connection test, like testRemote.
+   */
+  async oauthFinish({ request, response }: HttpContext) {
+    return this.handle(response, 'Failed to finish the sign-in', async () => {
+      const id = await this.idOf(request)
+      const body = request.only(['redirect_url', 'token'])
+      const { service } = await syncVaultContext()
+      const result = await service.finishSignIn(id, body)
+      return this.ok(response, result, result.message)
+    })
   }
 
   // ── Jobs ──
@@ -304,7 +322,7 @@ export default class SyncVaultController {
           field: error.field,
         })
       }
-      // Never log the request body: it may hold a password.
+      // Never log the request body: it may hold a password or a token.
       logger.error({ err: error }, `[SyncVaultController] ${failure}`)
       return response.status(500).send({ success: false, message: failure })
     }

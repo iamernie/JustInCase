@@ -37,7 +37,7 @@ import type {
   SyncVaultScheduleKind,
 } from '../../types/sync-vault.js'
 import { isValidBwlimit } from '../utils/sync_vault_commands.js'
-import { extractSection, scrubForLog } from '../utils/sync_vault_conf.js'
+import { extractSection, readSectionValue, scrubForLog } from '../utils/sync_vault_conf.js'
 import {
   RESTORED_DIR_NAME,
   TRASH_DIR_NAME,
@@ -57,8 +57,15 @@ import {
   parseScheduleTime,
 } from '../utils/sync_vault_schedule.js'
 import {
+  DRIVE_READONLY_SCOPE,
+  isSigninKind,
   looksLikeSigninProblem,
   mapExitCode,
+  parseTokenInput,
+  validateSigninRedirect,
+  type SigninFinishOutput,
+  type SigninKind,
+  type SigninStartOutput,
   type SyncVaultCommandOutput,
   type SyncVaultRunnerResult,
   type SyncVaultTestOutput,
@@ -389,7 +396,18 @@ export interface SyncVaultServiceRunner {
     stamp: string,
     path: string
   ): Promise<SyncVaultRunnerResult>
+  /** S7 sign-in. Optional so the S4 fakes still fit; the real runner has them. */
+  startSignin?(remoteId: number, kind: SigninKind): Promise<SigninStartOutput>
+  finishSignin?(remoteId: number, target: string): Promise<SigninFinishOutput>
+  removeSignin?(remoteId: number): Promise<boolean>
+  signinRemoteIds?(): Promise<Set<number>>
 }
+
+/** The slice of fetch the OneDrive drive lookup uses (S7). */
+export type SyncVaultFetch = (
+  url: string,
+  init: { headers: Record<string, string>; signal?: AbortSignal }
+) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>
 
 export interface SyncVaultLogger {
   info(msg: string): void
@@ -406,6 +424,8 @@ export interface SyncVaultServiceDeps {
   /** Storage root as this process sees it. Defaults to /app/storage. */
   root?: string
   logger?: SyncVaultLogger
+  /** Defaults to globalThis.fetch (only the OneDrive drive lookup uses it). */
+  fetch?: SyncVaultFetch
 }
 
 let appLogger: SyncVaultLogger | null = null
@@ -435,6 +455,21 @@ export interface SyncVaultTestResult {
   ok: boolean
   message: string
   remote: SyncVaultRemote
+}
+
+/** listRemotes rows: the source plus whether a sign-in container is waiting for it (S7). */
+export type SyncVaultRemoteListed = SyncVaultRemote & { signin_running: boolean }
+
+/** oauth/start: the link to open and what to do with it. Nothing is stored. */
+export interface SyncVaultSigninStart {
+  url: string
+  hint: string
+}
+
+/** oauth/finish body (read by the controller; checked here). Exactly one of the two. */
+export interface SyncVaultSigninFinishInput {
+  redirect_url?: unknown
+  token?: unknown
 }
 
 /** Create or edit a job. On edit, omitted fields keep their value. */
@@ -635,6 +670,75 @@ export function buildConfigUpdateArgv(section: string, pairs: Array<[string, str
     '--non-interactive',
     '--no-obscure',
   ]
+}
+
+// ── Sign-in (S7) constants and helpers ──
+
+/**
+ * Passed with the token so `rclone config create|update --non-interactive`
+ * does not try to run its own OAuth flow (the config container has no network).
+ * TODO(S7-device): `rclone config update --help` documents
+ * `config_refresh_token=false` for update; confirm it, and confirm create with a
+ * token= value does not start a browser flow either.
+ */
+export const OAUTH_CONFIG_NO_REFRESH: readonly string[] = ['config_refresh_token=false']
+
+/**
+ * OneDrive needs drive_id and drive_type in its section. They are read from
+ * Microsoft Graph with the new access token (rclone itself asks the same API
+ * when configured interactively).
+ * TODO(S7-device): verify whether `config create|update … token=… --non-interactive`
+ * fills drive_id itself; if it does, this lookup can go.
+ */
+export const ONEDRIVE_DRIVE_URL = 'https://graph.microsoft.com/v1.0/me/drive'
+/** rclone's onedrive drive_type values (match Graph's driveType). */
+export const ONEDRIVE_DRIVE_TYPES: readonly string[] = ['personal', 'business', 'documentLibrary']
+/** Used when Graph omits driveType. TODO(S7-device): check with a personal account. */
+export const ONEDRIVE_DEFAULT_DRIVE_TYPE = 'personal'
+const ONEDRIVE_LOOKUP_TIMEOUT_MS = 15 * 1000
+
+const VENDOR_NAME: Record<SigninKind, string> = {
+  onedrive: 'Microsoft',
+  dropbox: 'Dropbox',
+  drive: 'Google',
+}
+
+/** What the page tells the user next to the link. */
+export function signinHint(kind: SigninKind): string {
+  return (
+    `Open this link in a browser on any computer or phone and sign in to ${VENDOR_NAME[kind]}. ` +
+    'After you allow access, the browser goes to a page at 127.0.0.1:53682 that does not load. ' +
+    "Copy that page's full address from the address bar and paste it here."
+  )
+}
+
+/** `{ id, driveType }` from Graph's /me/drive to rclone's drive_id / drive_type, or null. */
+export function parseOneDriveDrive(body: unknown): { drive_id: string; drive_type: string } | null {
+  if (!body || typeof body !== 'object') return null
+  const { id, driveType } = body as { id?: unknown; driveType?: unknown }
+  if (typeof id !== 'string' || !/^[A-Za-z0-9!._-]{1,200}$/.test(id)) return null
+  const type =
+    typeof driveType === 'string' && ONEDRIVE_DRIVE_TYPES.includes(driveType)
+      ? driveType
+      : ONEDRIVE_DEFAULT_DRIVE_TYPE
+  return { drive_id: id, drive_type: type }
+}
+
+/**
+ * `rclone config update <section> token=<json> …` when the section exists,
+ * else `rclone config create <section> <kind> token=<json> …`. `extra` holds
+ * the kind's pairs (drive: scope; onedrive: drive_id, drive_type).
+ */
+export function buildTokenConfigArgv(
+  section: string,
+  kind: SigninKind,
+  tokenJson: string,
+  exists: boolean,
+  extra: Array<[string, string]>
+): string[] {
+  const pairs = [`token=${tokenJson}`, ...extra.map(([k, v]) => `${k}=${v}`)]
+  const head = exists ? ['config', 'update', section] : ['config', 'create', section, kind]
+  return [...head, ...pairs, ...OAUTH_CONFIG_NO_REFRESH, '--non-interactive']
 }
 
 /** The rclone option pairs a password-type source writes (OAuth kinds: none). */
@@ -1001,6 +1105,7 @@ export class SyncVaultService {
   private readonly now: () => Date
   private readonly root: string
   private readonly injectedLogger?: SyncVaultLogger
+  private readonly fetchFn?: SyncVaultFetch
 
   constructor(deps: SyncVaultServiceDeps) {
     this.runner = deps.runner
@@ -1009,6 +1114,7 @@ export class SyncVaultService {
     this.now = deps.now ?? (() => new Date())
     this.root = (deps.root ?? DEFAULT_STORAGE_ROOT).replace(/\/+$/, '')
     this.injectedLogger = deps.logger
+    this.fetchFn = deps.fetch
   }
 
   // ── Paths (this process's view) ──
@@ -1031,8 +1137,14 @@ export class SyncVaultService {
 
   // ── Sources ──
 
-  async listRemotes(): Promise<SyncVaultRemote[]> {
-    return (await this.db.listRemotes()).map(remoteView)
+  /** Each source with `signin_running` (one Docker list by label; false when Docker cannot be asked). */
+  async listRemotes(): Promise<SyncVaultRemoteListed[]> {
+    const rows = await this.db.listRemotes()
+    let running = new Set<number>()
+    if (this.runner.signinRemoteIds && rows.some((r) => OAUTH_KINDS.includes(r.kind))) {
+      running = await this.runner.signinRemoteIds().catch(() => new Set<number>())
+    }
+    return rows.map((r) => ({ ...remoteView(r), signin_running: running.has(r.id) }))
   }
 
   /**
@@ -1183,6 +1295,160 @@ export class SyncVaultService {
     const patch = { auth_state: auth, auth_message: ok ? null : message }
     await this.db.updateRemote(id, patch)
     return { ok, message, remote: remoteView({ ...row, ...patch }) }
+  }
+
+  // ── Sign-in (S7) ──
+
+  /**
+   * Start the sign-in for a OneDrive, Dropbox or Google Drive source: the
+   * runner starts `rclone authorize` in its own container and returns the link.
+   * Nothing is stored; the source is marked 'needs_signin' until finish.
+   */
+  async startSignIn(id: number): Promise<SyncVaultSigninStart> {
+    const row = await this.requireRemote(id)
+    const kind = this.signinKindOf(row)
+    if (!this.runner.startSignin) throw new Error('Sync Vault: the runner cannot sign in')
+    const out = await this.runner.startSignin(row.id, kind)
+    if (!out.ok) {
+      const tail = out.lines.join(' | ')
+      throw new SyncVaultError(
+        'rclone_failed',
+        `Could not start the sign-in.${tail ? ` rclone said: ${tail}` : ''}`
+      )
+    }
+    await this.db.updateRemote(row.id, {
+      auth_state: 'needs_signin',
+      auth_message: 'Sign-in started; waiting for the paste-back',
+    })
+    await this.log('info', `Source ${row.id}: sign-in started (${kind})`)
+    return { url: out.url, hint: signinHint(kind) }
+  }
+
+  /**
+   * Finish the sign-in with `{ redirect_url }` (the address the browser landed
+   * on, replayed inside the sign-in container) or `{ token }` (from
+   * `rclone authorize` run elsewhere). The token goes into the master config
+   * (`config update`, or `config create` when the section is missing), then
+   * the connection is tested: ok → auth_state 'ok'; otherwise 'error' with the
+   * scrubbed message. Returns the test result.
+   */
+  async finishSignIn(id: number, input: SyncVaultSigninFinishInput): Promise<SyncVaultTestResult> {
+    const row = await this.requireRemote(id)
+    const kind = this.signinKindOf(row)
+    const body = input && typeof input === 'object' ? input : {}
+    const hasRedirect = body.redirect_url !== undefined && body.redirect_url !== null
+    const hasToken = body.token !== undefined && body.token !== null
+    if (hasRedirect === hasToken) {
+      throw new SyncVaultError(
+        'invalid',
+        'Paste either the address the browser landed on or a token, not both.',
+        hasRedirect ? 'token' : 'redirect_url'
+      )
+    }
+
+    let tokenJson: string
+    if (hasRedirect) {
+      const check = validateSigninRedirect(body.redirect_url)
+      if (!check.ok) throw new SyncVaultError('invalid', check.reason, 'redirect_url')
+      if (!this.runner.finishSignin) throw new Error('Sync Vault: the runner cannot sign in')
+      const out = await this.runner.finishSignin(row.id, check.target)
+      if (!out.ok) {
+        if (out.reason === 'no_signin') {
+          throw new SyncVaultError(
+            'invalid_state',
+            'No sign-in is waiting for this source. Start the sign-in again.'
+          )
+        }
+        const tail = out.lines.join(' | ')
+        throw new SyncVaultError(
+          'rclone_failed',
+          `${out.reason === 'timeout' ? 'The sign-in did not finish within 60 seconds.' : 'The sign-in did not finish.'} Start it again.${tail ? ` rclone said: ${tail}` : ''}`
+        )
+      }
+      const token = parseTokenInput(out.token)
+      if (!token.ok)
+        throw new SyncVaultError('rclone_failed', 'rclone returned an unreadable token.')
+      tokenJson = token.json
+    } else {
+      const token = parseTokenInput(body.token)
+      if (!token.ok) throw new SyncVaultError('invalid', token.reason, 'token')
+      tokenJson = token.json
+      // A sign-in started on this device is no longer needed.
+      await this.runner.removeSignin?.(row.id).catch(() => false)
+    }
+
+    const extra: Array<[string, string]> = []
+    if (kind === 'drive') extra.push(['scope', DRIVE_READONLY_SCOPE])
+    if (kind === 'onedrive') extra.push(...(await this.oneDriveDrivePairs(tokenJson)))
+
+    const section = row.rclone_section ?? `jic_${row.id}`
+    await this.serialConfig(async () => {
+      await this.ensureMaster()
+      const exists = await this.hasSection(section)
+      await this.rclone(
+        buildTokenConfigArgv(section, kind, tokenJson, exists, extra),
+        'Could not save the sign-in'
+      )
+      if (!(await this.hasToken(section))) {
+        throw new SyncVaultError('rclone_failed', 'Could not save the sign-in. Start it again.')
+      }
+      await this.db.updateRemote(row.id, { rclone_section: section, secret_set: true })
+    })
+    await this.log(
+      'info',
+      `Source ${row.id}: sign-in saved (${hasRedirect ? 'redirect' : 'token'})`
+    )
+
+    const result = await this.testRemote(row.id)
+    if (result.ok) {
+      return { ...result, message: `Signed in. ${result.message}` }
+    }
+    const message = clip(scrubForLog(`Signed in, but the test failed. ${result.message}`), TEXT_MAX)
+    await this.db.updateRemote(row.id, { auth_state: 'error', auth_message: message })
+    return {
+      ok: false,
+      message,
+      remote: { ...result.remote, auth_state: 'error', auth_message: message },
+    }
+  }
+
+  private signinKindOf(row: SyncVaultRemoteRow): SigninKind {
+    if (!isSigninKind(row.kind) || !OAUTH_KINDS.includes(row.kind)) {
+      throw new SyncVaultError(
+        'invalid',
+        'Only OneDrive, Dropbox and Google Drive sources sign in.'
+      )
+    }
+    return row.kind as SigninKind
+  }
+
+  /** drive_id and drive_type for a OneDrive section, from Graph with the new access token. */
+  private async oneDriveDrivePairs(tokenJson: string): Promise<Array<[string, string]>> {
+    const accessToken = (JSON.parse(tokenJson) as { access_token: string }).access_token
+    const fetchFn = this.fetchFn ?? (globalThis.fetch as unknown as SyncVaultFetch | undefined)
+    const fail = (why: string) =>
+      new SyncVaultError(
+        'rclone_failed',
+        `Signed in, but could not read the OneDrive details (${why}).`
+      )
+    if (!fetchFn) throw fail('no fetch')
+    let drive: ReturnType<typeof parseOneDriveDrive> = null
+    try {
+      const res = await fetchFn(ONEDRIVE_DRIVE_URL, {
+        headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
+        signal: AbortSignal.timeout(ONEDRIVE_LOOKUP_TIMEOUT_MS),
+      })
+      if (!res.ok) throw fail(`HTTP ${res.status}`)
+      drive = parseOneDriveDrive(await res.json())
+    } catch (err) {
+      if (err instanceof SyncVaultError) throw err
+      throw fail('no answer')
+    }
+    if (!drive) throw fail('unexpected answer')
+    return [
+      ['drive_id', drive.drive_id],
+      ['drive_type', drive.drive_type],
+    ]
   }
 
   // ── Jobs ──
@@ -1594,6 +1860,18 @@ export class SyncVaultService {
   private async hasSection(section: string): Promise<boolean> {
     try {
       return extractSection(await this.fs.readFile(this.masterPath, 'utf8'), section) !== null
+    } catch (err) {
+      if ((err as { code?: string }).code === 'ENOENT') return false
+      throw err
+    }
+  }
+
+  /** Whether the section has a token line; the value never leaves this method. */
+  private async hasToken(section: string): Promise<boolean> {
+    try {
+      return (
+        readSectionValue(await this.fs.readFile(this.masterPath, 'utf8'), section, 'token') !== null
+      )
     } catch (err) {
       if ((err as { code?: string }).code === 'ENOENT') return false
       throw err

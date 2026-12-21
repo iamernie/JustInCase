@@ -111,9 +111,22 @@ export interface SyncVaultContainerSpec {
     LogConfig: { Type: 'json-file'; Config: { 'max-size': string; 'max-file': string } }
     CapDrop?: string[]
     SecurityOpt?: string[]
-    NetworkMode?: 'none'
+    /** 'bridge' only for the sign-in container (S7): Docker's default network, with internet. */
+    NetworkMode?: 'none' | 'bridge'
   }
   NetworkingConfig?: { EndpointsConfig: Record<string, Record<string, never>> }
+}
+
+/** The stream dockerode's exec.start resolves to (only what execIn uses). */
+export interface ExecStreamLike {
+  on(event: 'data', cb: (chunk: Buffer) => void): unknown
+  on(event: 'end' | 'close', cb: () => void): unknown
+  on(event: 'error', cb: (err: Error) => void): unknown
+  destroy?(): unknown
+}
+
+export interface ExecLike {
+  start(opts: { Tty: true }): Promise<ExecStreamLike>
 }
 
 export interface ContainerLike {
@@ -122,6 +135,15 @@ export interface ContainerLike {
   logs(opts: { stdout: true; stderr: true; follow?: false }): Promise<Buffer>
   stop(opts?: { t?: number }): Promise<unknown>
   remove(opts?: { force?: boolean }): Promise<unknown>
+  /** S7 sign-in only (dockerode Container.exec). Optional so the S3 fakes still fit. */
+  exec?(opts: {
+    Cmd: string[]
+    AttachStdout: true
+    AttachStderr: true
+    Tty: true
+  }): Promise<ExecLike>
+  /** S7 sign-in only (dockerode Container.inspect). */
+  inspect?(): Promise<{ State?: { Running?: boolean } }>
 }
 
 export interface DockerodeLike {
@@ -130,7 +152,9 @@ export interface DockerodeLike {
   listContainers(opts: {
     all: boolean
     filters: { label: string[] }
-  }): Promise<Array<{ Id: string; Labels?: Record<string, string> }>>
+  }): Promise<
+    Array<{ Id: string; Labels?: Record<string, string>; Created?: number; State?: string }>
+  >
   listImages(): Promise<Array<{ RepoTags?: string[] | null }>>
 }
 
@@ -421,6 +445,340 @@ export function buildContainerSpec(input: ContainerSpecInput): SyncVaultContaine
   }
   return spec
 }
+
+// ── Sign-in (S7): constants and pure helpers ──────────────────────────────────
+//
+// Flow (design section 5, "OAuth"): a long-lived container runs
+// `rclone authorize <kind> --auth-no-open-browser`, which prints a link and
+// listens on 127.0.0.1:53682 INSIDE the container for the provider's redirect.
+// The user signs in on any browser, lands on an http://127.0.0.1:53682/?code=…
+// page that fails to load, and pastes that address back. The admin replays only
+// its path and query against the container's own listener with busybox wget
+// (`docker exec`, argv array, fixed host and port), and rclone prints the token.
+//
+// EVERY rclone/busybox behavior below is TO VERIFY ON DEVICE with the owner's
+// account; the TODO(S7-device) comments name each one.
+
+export type SigninKind = 'onedrive' | 'dropbox' | 'drive'
+export const SIGNIN_KINDS: readonly SigninKind[] = ['onedrive', 'dropbox', 'drive']
+
+/** Label value of the sign-in container (reapOrphans only touches 'run'). */
+export const SIGNIN_LABEL_VALUE = 'signin'
+/** Remote id on the sign-in container. */
+export const SYNC_VAULT_REMOTE_LABEL = 'io.justincase.syncvault.remote'
+export const SIGNIN_CONTAINER_PREFIX = `${SYNC_VAULT_CONTAINER_PREFIX}signin_`
+export const SIGNIN_MEMORY_BYTES = 128 * 1024 * 1024
+
+/** rclone's fixed redirect listener (TODO(S7-device): confirm 127.0.0.1:53682 in 1.71). */
+export const RCLONE_AUTH_HOST = '127.0.0.1'
+export const RCLONE_AUTH_PORT = 53682
+const REDIRECT_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost'])
+
+/** How long start waits for the link to appear in the container's output. */
+export const SIGNIN_URL_TIMEOUT_MS = 15 * 1000
+/** How long finish waits for the token after replaying the redirect. */
+export const SIGNIN_TOKEN_TIMEOUT_MS = 60 * 1000
+/** How long one `docker exec` of wget may take. */
+export const SIGNIN_EXEC_TIMEOUT_MS = 20 * 1000
+/** Sign-in containers older than this are removed when the list is read. */
+export const SIGNIN_MAX_AGE_MS = 30 * 60 * 1000
+const SIGNIN_POLL_MS = 500
+const EXEC_OUTPUT_MAX = 64 * 1024
+
+/**
+ * rclone global flag: print the link instead of trying to open a browser.
+ * TODO(S7-device): `rclone authorize --help` lists it under global flags; confirm
+ * that with it the link is still printed (expected: "Please go to the following link: …").
+ */
+export const AUTH_NO_BROWSER_FLAG = '--auth-no-open-browser'
+/**
+ * Google Drive read-only scope (design: scope=drive.readonly).
+ * TODO(S7-device): confirm `rclone authorize drive --drive-scope drive.readonly`
+ * requests the read-only scope (the consent screen should say "See and download").
+ * OneDrive and Dropbox get no read-only scope here (design: to verify).
+ */
+export const DRIVE_SCOPE_FLAG = '--drive-scope'
+export const DRIVE_READONLY_SCOPE = 'drive.readonly'
+
+export const isSigninKind = (k: unknown): k is SigninKind =>
+  typeof k === 'string' && (SIGNIN_KINDS as readonly string[]).includes(k)
+
+export function signinContainerName(remoteId: number): string {
+  if (!Number.isSafeInteger(remoteId) || remoteId < 1) {
+    throw new Error('Sync Vault: invalid remote id')
+  }
+  return `${SIGNIN_CONTAINER_PREFIX}${remoteId}`
+}
+
+/** `authorize <kind> --auth-no-open-browser [--drive-scope drive.readonly]` (the entrypoint is rclone). */
+export function buildSigninArgv(kind: SigninKind): string[] {
+  if (!isSigninKind(kind)) throw new Error('Sync Vault: not a sign-in kind')
+  return [
+    'authorize',
+    kind,
+    AUTH_NO_BROWSER_FLAG,
+    ...(kind === 'drive' ? [DRIVE_SCOPE_FLAG, DRIVE_READONLY_SCOPE] : []),
+  ]
+}
+
+/**
+ * The sign-in container: no binds (no config, no vault, no socket), 128 MiB,
+ * Docker's default bridge (it must reach the provider), caps dropped like the
+ * other containers. It is removed by finish, by a new start, or once older
+ * than SIGNIN_MAX_AGE_MS.
+ */
+export function buildSigninSpec(remoteId: number, kind: SigninKind): SyncVaultContainerSpec {
+  return {
+    Image: RCLONE_IMAGE,
+    name: signinContainerName(remoteId),
+    Labels: { [SYNC_VAULT_LABEL]: SIGNIN_LABEL_VALUE, [SYNC_VAULT_REMOTE_LABEL]: String(remoteId) },
+    Cmd: buildSigninArgv(kind),
+    Tty: false,
+    HostConfig: {
+      AutoRemove: false,
+      Binds: [],
+      Memory: SIGNIN_MEMORY_BYTES,
+      LogConfig: { Type: 'json-file', Config: { 'max-size': '1m', 'max-file': '1' } },
+      ...(SYNC_VAULT_DROP_ALL_CAPS && { CapDrop: ['ALL'] }),
+      ...(SYNC_VAULT_NO_NEW_PRIVILEGES && { SecurityOpt: ['no-new-privileges'] }),
+      NetworkMode: 'bridge',
+    },
+  }
+}
+
+const hasControl = (s: string) =>
+  [...s].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)
+const hasSpaceOrControl = (s: string) => /\s/.test(s) || hasControl(s)
+
+const URL_IN_TEXT = /https?:\/\/[^\s"'<>`]+/g
+
+function isLoopbackHost(hostname: string): boolean {
+  return REDIRECT_HOSTS.has(hostname) || hostname === '[::1]'
+}
+
+/**
+ * The sign-in link in `rclone authorize` output: the first http(s) URL that is
+ * not on the loopback address; else the first loopback one, flagged.
+ *
+ * TODO(S7-device): rclone's oauthutil is expected to print its OWN local link
+ * (http://127.0.0.1:53682/auth?state=…) that redirects to the provider. That
+ * link cannot open on the user's laptop, so the runner then follows it inside
+ * the container (resolveLoopbackLink) to get the provider URL.
+ */
+export function extractAuthorizeUrl(text: string): { url: string; loopback: boolean } | null {
+  let loopback: string | null = null
+  for (const m of String(text ?? '').matchAll(URL_IN_TEXT)) {
+    const candidate = m[0].replace(/[.,;:)\]]+$/, '')
+    let parsed: URL
+    try {
+      parsed = new URL(candidate)
+    } catch {
+      continue
+    }
+    if (isLoopbackHost(parsed.hostname)) {
+      loopback ??= candidate
+      continue
+    }
+    return { url: candidate, loopback: false }
+  }
+  return loopback ? { url: loopback, loopback: true } : null
+}
+
+/**
+ * The first `Location:` header in `wget -S` output that points to an https
+ * provider page (not loopback), or null.
+ */
+export function parseRedirectLocation(text: string): string | null {
+  for (const m of String(text ?? '').matchAll(/^\s*Location:\s*(\S+)\s*$/gim)) {
+    try {
+      const u = new URL(m[1])
+      if (u.protocol === 'https:' && !isLoopbackHost(u.hostname)) return m[1]
+    } catch {
+      // relative or broken; keep looking
+    }
+  }
+  return null
+}
+
+export type SigninRedirectCheck = { ok: true; target: string } | { ok: false; reason: string }
+
+/**
+ * The pasted redirect address. Accepted only as http://127.0.0.1:53682/… or
+ * http://localhost:53682/… with a non-empty `code` (state optional), no
+ * credentials, no `error`. Returns ONLY its path and query (`target`); the host
+ * the admin talks to is always RCLONE_AUTH_HOST:RCLONE_AUTH_PORT inside the
+ * sign-in container, so nothing else is ever fetched.
+ */
+export function validateSigninRedirect(raw: unknown): SigninRedirectCheck {
+  const bad = (reason: string): SigninRedirectCheck => ({ ok: false, reason })
+  if (typeof raw !== 'string') return bad('Paste the full address from the browser.')
+  const value = raw.trim()
+  if (value === '' || value.length > 4096 || hasSpaceOrControl(value)) {
+    return bad('Paste the full address from the browser, on one line.')
+  }
+  let u: URL
+  try {
+    u = new URL(value)
+  } catch {
+    return bad('That is not a web address. Paste the full address from the browser.')
+  }
+  if (u.protocol !== 'http:' || !REDIRECT_HOSTS.has(u.hostname)) {
+    return bad('The address must start with http://127.0.0.1:53682/ (or http://localhost:53682/).')
+  }
+  if (u.port !== String(RCLONE_AUTH_PORT)) {
+    return bad(`The address must use port ${RCLONE_AUTH_PORT}.`)
+  }
+  if (u.username || u.password) return bad('That address is not a sign-in address.')
+  if (u.searchParams.get('error')) {
+    return bad('The provider reported an error instead of a sign-in. Start the sign-in again.')
+  }
+  const code = u.searchParams.get('code')
+  if (!code || code.trim() === '') {
+    return bad('That address has no sign-in code. Copy the whole address after allowing access.')
+  }
+  const target = `${u.pathname || '/'}${u.search}`
+  if (!target.startsWith('/') || hasSpaceOrControl(target)) {
+    return bad('That address is not a sign-in address.')
+  }
+  return { ok: true, target }
+}
+
+/** `wget -qO- http://127.0.0.1:53682<target>` for docker exec (argv, never a shell). */
+export function buildSigninWgetArgv(target: string): string[] {
+  if (
+    typeof target !== 'string' ||
+    !target.startsWith('/') ||
+    target.length > 4096 ||
+    hasSpaceOrControl(target)
+  ) {
+    throw new Error('Sync Vault: invalid sign-in target')
+  }
+  return ['wget', '-qO-', `http://${RCLONE_AUTH_HOST}:${RCLONE_AUTH_PORT}${target}`]
+}
+
+const TOKEN_KEYS = ['access_token', 'token_type', 'refresh_token', 'expiry', 'expires_in'] as const
+const TOKEN_TEXT_MAX = 16 * 1024
+
+export type SigninTokenCheck = { ok: true; json: string } | { ok: false; reason: string }
+
+/**
+ * A token object as rclone stores it: `access_token` (required, non-empty),
+ * optional `refresh_token`, `token_type`, `expiry` (strings) and `expires_in`
+ * (number). Unknown keys are dropped; the result is single-line JSON.
+ */
+export function normalizeToken(value: unknown): SigninTokenCheck {
+  const bad = (reason: string): SigninTokenCheck => ({ ok: false, reason })
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return bad('The token must be a JSON object such as {"access_token":"…",…}.')
+  }
+  const v = value as Record<string, unknown>
+  const okText = (s: unknown, max: number) =>
+    typeof s === 'string' && s.length > 0 && s.length <= max && !hasControl(s)
+  if (!okText(v.access_token, 8192)) return bad('The token has no access_token.')
+  const out: Record<string, unknown> = {}
+  for (const k of TOKEN_KEYS) {
+    if (v[k] === undefined || v[k] === null) continue
+    if (k === 'expires_in') {
+      if (typeof v[k] !== 'number' || !Number.isFinite(v[k])) return bad('The token is not valid.')
+    } else if (!okText(v[k], 8192)) {
+      return bad('The token is not valid.')
+    }
+    out[k] = v[k]
+  }
+  return { ok: true, json: JSON.stringify(out) }
+}
+
+function tokenFromCandidate(candidate: string): SigninTokenCheck | null {
+  const s = candidate.trim()
+  if (s.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(s) as Record<string, unknown>
+      if (parsed && typeof parsed === 'object' && 'access_token' in parsed) {
+        return normalizeToken(parsed)
+      }
+    } catch {
+      return null
+    }
+    return null
+  }
+  // TODO(S7-device): some rclone versions print a base64 blob between the
+  // markers instead of bare JSON; accept {"access_token":…} or {"token":"<json>"} inside it.
+  if (/^[A-Za-z0-9+/_-]{20,}={0,2}$/.test(s)) {
+    try {
+      const decoded = JSON.parse(Buffer.from(s, 'base64').toString('utf8')) as Record<
+        string,
+        unknown
+      >
+      if (decoded && typeof decoded === 'object') {
+        if ('access_token' in decoded) return normalizeToken(decoded)
+        if (typeof decoded.token === 'string') return tokenFromCandidate(decoded.token)
+      }
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
+/**
+ * The token `rclone authorize` prints on success, normalised, or null. Looks
+ * between `Paste the following into your remote machine --->` and
+ * `<---End paste` first, then at any line that is a JSON object with access_token.
+ * TODO(S7-device): confirm these markers and the bare-JSON form in rclone 1.71.
+ */
+export function findTokenInOutput(text: string): string | null {
+  const t = String(text ?? '')
+  const block = /--->\s*([\s\S]*?)\s*<---\s*End paste/i.exec(t)
+  const candidates = block ? [block[1]] : []
+  for (const line of t.split(/\r?\n/)) {
+    if (line.trim().startsWith('{')) candidates.push(line)
+  }
+  for (const c of candidates) {
+    const r = tokenFromCandidate(c)
+    if (r?.ok) return r.json
+  }
+  return null
+}
+
+/**
+ * What the user pasted in the token box: a JSON object (or a JSON string of
+ * one), or the whole `rclone authorize` output from their own computer.
+ */
+export function parseTokenInput(raw: unknown): SigninTokenCheck {
+  if (raw && typeof raw === 'object') return normalizeToken(raw)
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    return { ok: false, reason: 'Paste the token printed by rclone authorize.' }
+  }
+  const s = raw.trim()
+  if (s.length > TOKEN_TEXT_MAX) return { ok: false, reason: 'The token is too long.' }
+  try {
+    return normalizeToken(JSON.parse(s))
+  } catch {
+    const found = findTokenInOutput(s)
+    return found
+      ? { ok: true, json: found }
+      : { ok: false, reason: 'The token must be a JSON object such as {"access_token":"…",…}.' }
+  }
+}
+
+/** The last non-empty lines of some output, scrubbed and clipped (never a token). */
+export function lastSigninLines(text: string, n = 5): string[] {
+  return String(text ?? '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .filter((l) => !/access_token|refresh_token/i.test(l))
+    .slice(-n)
+    .map((l) => clip(scrubForLog(l), DETAIL_MAX))
+}
+
+export type SigninStartOutput = { ok: true; url: string } | { ok: false; lines: string[] }
+
+export type SigninFinishOutput =
+  | { ok: true; token: string }
+  | { ok: false; reason: 'no_signin' | 'timeout' | 'failed'; lines: string[] }
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 // ── The runner ────────────────────────────────────────────────────────────────
 
@@ -719,6 +1077,215 @@ export class SyncVaultRunner {
       missing: false,
       timedOut: out.outcome.timedOut,
     }
+  }
+
+  // ── Sign-in (S7) ──
+
+  /** Force-remove the remote's sign-in container. False when there was none. */
+  async removeSignin(remoteId: number): Promise<boolean> {
+    try {
+      await this.docker.docker.getContainer(signinContainerName(remoteId)).remove({ force: true })
+      return true
+    } catch (err) {
+      if ((err as { statusCode?: number }).statusCode === 404) return false
+      throw err
+    }
+  }
+
+  /**
+   * Remote ids with a running sign-in container (one list call by label).
+   * Containers that stopped, or are older than SIGNIN_MAX_AGE_MS, are removed
+   * on the way and not returned.
+   */
+  async signinRemoteIds(): Promise<Set<number>> {
+    const list = await this.docker.docker.listContainers({
+      all: true,
+      filters: { label: [`${SYNC_VAULT_LABEL}=${SIGNIN_LABEL_VALUE}`] },
+    })
+    const ids = new Set<number>()
+    const now = Date.now()
+    for (const c of list) {
+      const labels = c.Labels ?? {}
+      if (labels[SYNC_VAULT_LABEL] !== SIGNIN_LABEL_VALUE) continue
+      const id = Number(labels[SYNC_VAULT_REMOTE_LABEL])
+      const stale =
+        (typeof c.State === 'string' && c.State !== 'running') ||
+        (typeof c.Created === 'number' && now - c.Created * 1000 > SIGNIN_MAX_AGE_MS)
+      if (stale || !Number.isSafeInteger(id) || id < 1) {
+        await this.docker.docker
+          .getContainer(c.Id)
+          .remove({ force: true })
+          .catch(() => undefined)
+        continue
+      }
+      ids.add(id)
+    }
+    return ids
+  }
+
+  /**
+   * Start `rclone authorize <kind>` in `justincase_syncvault_signin_<remoteId>`
+   * (an older one is removed first) and wait up to 15 s for its link. A
+   * loopback link (rclone's own /auth page) is followed inside the container to
+   * get the provider's URL. Without a link the container is removed and the
+   * last output lines (scrubbed) come back.
+   */
+  async startSignin(remoteId: number, kind: SigninKind): Promise<SigninStartOutput> {
+    const spec = buildSigninSpec(remoteId, kind)
+    await this.removeSignin(remoteId)
+    await this.ensureImage()
+    const container = await this.docker.docker.createContainer(spec)
+    try {
+      await container.start()
+      const deadline = Date.now() + SIGNIN_URL_TIMEOUT_MS
+      let text = ''
+      let found: { url: string; loopback: boolean } | null = null
+      for (;;) {
+        text = await this.containerText(container)
+        found = extractAuthorizeUrl(text)
+        if (found || Date.now() >= deadline || !(await this.isRunning(container))) break
+        await sleep(SIGNIN_POLL_MS)
+      }
+      if (found?.loopback) {
+        const resolved = await this.resolveLoopbackLink(container, found.url)
+        if (resolved) found = { url: resolved, loopback: false }
+        else {
+          found = null
+          text += "\nCould not follow rclone's local sign-in link to the provider."
+        }
+      }
+      if (!found) {
+        await container.remove({ force: true }).catch(() => undefined)
+        return { ok: false, lines: lastSigninLines(text) }
+      }
+      return { ok: true, url: found.url }
+    } catch (err) {
+      await container.remove({ force: true }).catch(() => undefined)
+      throw err
+    }
+  }
+
+  /**
+   * Replay the pasted redirect (only its validated path and query, `target`)
+   * against rclone's listener inside the sign-in container, then read the
+   * container's output until the token appears (60 s). The container is always
+   * removed afterwards. 'no_signin' when no sign-in container exists.
+   *
+   * TODO(S7-device): confirm the rclone image has busybox `wget` (alpine base)
+   * and that rclone accepts the code when the request comes from wget rather
+   * than the browser (it checks `state`, which the pasted URL carries).
+   */
+  async finishSignin(remoteId: number, target: string): Promise<SigninFinishOutput> {
+    const argv = buildSigninWgetArgv(target)
+    const container = this.docker.docker.getContainer(signinContainerName(remoteId))
+    try {
+      try {
+        await this.containerText(container)
+      } catch (err) {
+        if ((err as { statusCode?: number }).statusCode === 404) {
+          return { ok: false, reason: 'no_signin', lines: [] }
+        }
+        throw err
+      }
+      const wget = await this.execIn(container, argv, SIGNIN_EXEC_TIMEOUT_MS)
+      const deadline = Date.now() + SIGNIN_TOKEN_TIMEOUT_MS
+      let text = ''
+      for (;;) {
+        text = await this.containerText(container)
+        const token = findTokenInOutput(text)
+        if (token) return { ok: true, token }
+        if (!(await this.isRunning(container))) {
+          return { ok: false, reason: 'failed', lines: lastSigninLines(`${text}\n${wget}`) }
+        }
+        if (Date.now() >= deadline) break
+        await sleep(SIGNIN_POLL_MS)
+      }
+      return { ok: false, reason: 'timeout', lines: lastSigninLines(`${text}\n${wget}`) }
+    } finally {
+      await container.remove({ force: true }).catch(() => undefined)
+    }
+  }
+
+  /** Both log streams of a container as one text (rclone logs to stderr, prints the token to stdout). */
+  private async containerText(container: ContainerLike): Promise<string> {
+    const raw = await container.logs({ stdout: true, stderr: true })
+    const { stdout, stderr } = demuxDockerLogs(
+      Buffer.isBuffer(raw) ? raw : Buffer.from(String(raw))
+    )
+    return `${stderr}\n${stdout}`
+  }
+
+  /** True unless inspect says the container stopped (no inspect: assume running). */
+  private async isRunning(container: ContainerLike): Promise<boolean> {
+    if (typeof container.inspect !== 'function') return true
+    try {
+      return (await container.inspect()).State?.Running !== false
+    } catch {
+      return false
+    }
+  }
+
+  /** `docker exec` (TTY, so one stream), output capped; resolves on end or timeout. */
+  private async execIn(
+    container: ContainerLike,
+    cmd: string[],
+    timeoutMs: number
+  ): Promise<string> {
+    if (typeof container.exec !== 'function') throw new Error('Sync Vault: docker exec unavailable')
+    const exec = await container.exec({
+      Cmd: cmd,
+      AttachStdout: true,
+      AttachStderr: true,
+      Tty: true,
+    })
+    const stream = await exec.start({ Tty: true })
+    return new Promise<string>((resolve) => {
+      let data = ''
+      let done = false
+      const finish = () => {
+        if (done) return
+        done = true
+        clearTimeout(timer)
+        resolve(data)
+      }
+      const timer = setTimeout(() => {
+        stream.destroy?.()
+        finish()
+      }, timeoutMs)
+      stream.on('data', (chunk: Buffer) => {
+        if (data.length < EXEC_OUTPUT_MAX) data += chunk.toString('utf8')
+      })
+      stream.on('end', finish)
+      stream.on('close', finish)
+      stream.on('error', finish)
+    })
+  }
+
+  /**
+   * rclone's local link (http://127.0.0.1:53682/auth?state=…) redirects to the
+   * provider. Fetch it inside the container with `wget -S -O /dev/null` (busybox:
+   * -S prints the response headers) and take the Location header.
+   * TODO(S7-device): confirm busybox wget's -S output carries `Location:` before
+   * it follows the redirect (any error fetching the provider page is ignored).
+   */
+  private async resolveLoopbackLink(
+    container: ContainerLike,
+    link: string
+  ): Promise<string | null> {
+    let u: URL
+    try {
+      u = new URL(link)
+    } catch {
+      return null
+    }
+    if (u.protocol !== 'http:' || u.port !== String(RCLONE_AUTH_PORT)) return null
+    const url = `http://${RCLONE_AUTH_HOST}:${RCLONE_AUTH_PORT}${u.pathname}${u.search}`
+    const out = await this.execIn(
+      container,
+      ['wget', '-S', '-O', '/dev/null', url],
+      SIGNIN_EXEC_TIMEOUT_MS
+    ).catch(() => '')
+    return parseRedirectLocation(out)
   }
 
   // ── Internals ──
