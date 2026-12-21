@@ -6,7 +6,14 @@ import {
 } from '../../types/zim'
 import { ServiceSlim } from '../../types/services'
 import { FileEntry } from '../../types/files'
-import { AppAutoUpdateStatus, AutoUpdateStatus, CheckLatestVersionResult, ContentAutoUpdateStatus, SystemInformationResponse, SystemUpdateStatus } from '../../types/system'
+import {
+  AppAutoUpdateStatus,
+  AutoUpdateStatus,
+  CheckLatestVersionResult,
+  ContentAutoUpdateStatus,
+  SystemInformationResponse,
+  SystemUpdateStatus,
+} from '../../types/system'
 import { DownloadJobWithProgress, WikipediaState } from '../../types/downloads'
 import type {
   FallbackHotspotCommand,
@@ -15,18 +22,117 @@ import type {
   FallbackHotspotSettingsInput,
   FallbackHotspotStatus,
 } from '../../types/fallback-hotspot'
+import type {
+  SyncVaultJob,
+  SyncVaultRemote,
+  SyncVaultRemoteKind,
+  SyncVaultRun,
+  SyncVaultScheduleKind,
+} from '../../types/sync-vault'
 import type { Country, CountryCode, CountryGroup, MapExtractPreflight } from '../../types/maps'
 import { EmbedJobWithProgress, FileWarningsResult, StoredFileInfo } from '../../types/rag'
-import type { CategoryWithStatus, CollectionWithStatus, ContentUpdateCheckResult, CreatorPackWithStatus, ResourceUpdateInfo } from '../../types/collections'
+import type {
+  CategoryWithStatus,
+  CollectionWithStatus,
+  ContentUpdateCheckResult,
+  CreatorPackWithStatus,
+  ResourceUpdateInfo,
+} from '../../types/collections'
 import { catchInternal } from './util'
-import { NomadChatResponse, NomadInstalledModel, NomadOllamaModel, OllamaChatRequest } from '../../types/ollama'
+import {
+  NomadChatResponse,
+  NomadInstalledModel,
+  NomadOllamaModel,
+  OllamaChatRequest,
+} from '../../types/ollama'
 import BenchmarkResult from '#models/benchmark_result'
-import { BenchmarkType, RunBenchmarkResponse, SubmitBenchmarkResponse, UpdateBuilderTagResponse } from '../../types/benchmark'
-import type { CreateMapMarkerPayload, MapMarkerResponse, UpdateMapMarkerPayload } from '../../types/maps'
+import {
+  BenchmarkType,
+  RunBenchmarkResponse,
+  SubmitBenchmarkResponse,
+  UpdateBuilderTagResponse,
+} from '../../types/benchmark'
+import type {
+  CreateMapMarkerPayload,
+  MapMarkerResponse,
+  UpdateMapMarkerPayload,
+} from '../../types/maps'
 import type { ChatSource } from '../../types/chat'
 import { chatStreamErrorMessage } from './chat_stream.js'
 
 type OllamaChatRequestWithImages = OllamaChatRequest & { images?: File[] }
+
+// Sync Vault (JustInCase fork): response shapes of /api/system/sync-vault/*. They mirror the
+// interfaces in app/services/sync_vault_service.ts, repeated here so the browser bundle does
+// not type-import the service (and through it Lucid and Docker).
+export type SyncVaultRemoteListed = SyncVaultRemote & { signin_running: boolean }
+export interface SyncVaultRemoteInput {
+  name?: string
+  kind?: SyncVaultRemoteKind
+  url?: string | null
+  host?: string | null
+  share?: string | null
+  domain?: string | null
+  username?: string | null
+  /** Write-only. Blank or omitted keeps the stored one. */
+  password?: string | null
+}
+export interface SyncVaultTestResult {
+  ok: boolean
+  message: string
+  remote: SyncVaultRemote
+}
+export interface SyncVaultSigninStart {
+  url: string
+  hint: string
+}
+export interface SyncVaultJobInput {
+  name?: string
+  slug?: string
+  remote_id?: number
+  source_path?: string
+  schedule_kind?: SyncVaultScheduleKind
+  schedule_hours?: number | null
+  schedule_time?: string | null
+  enabled?: boolean
+  bwlimit?: string | null
+  max_bytes?: number | null
+}
+export interface SyncVaultOverviewJob extends SyncVaultJob {
+  remote_name: string | null
+  /** The queued or running run, else the last finished one. */
+  latest_run: SyncVaultRun | null
+  active: boolean
+}
+export interface SyncVaultOverview {
+  jobs: SyncVaultOverviewJob[]
+  remotes: SyncVaultRemote[]
+  queue: { queued: number; running: number }
+  disk: {
+    total_bytes: number | null
+    free_bytes: number | null
+    used_bytes: number | null
+    floor_bytes: number
+    level: 'ok' | 'low' | 'critical' | 'unknown'
+    message: string | null
+  }
+  trash: { bytes: number; complete: boolean }
+}
+export interface SyncVaultRemovedGroup {
+  stamp: string
+  deleted_at: string
+  files: { path: string; size: number; mtime: string }[]
+  truncated: boolean
+}
+export interface SyncVaultRestoreResult {
+  restored_to: string
+  message: string
+}
+export interface SyncVaultLogTail {
+  run_id: number
+  lines: string[]
+  truncated: boolean
+}
 
 function serializeChatRequest(chatRequest: OllamaChatRequestWithImages): {
   body: BodyInit
@@ -92,7 +198,9 @@ class API {
     })()
   }
 
-  async configureRemoteOllama(remoteUrl: string | null): Promise<{ success: boolean; message: string }> {
+  async configureRemoteOllama(
+    remoteUrl: string | null
+  ): Promise<{ success: boolean; message: string }> {
     return catchInternal(async () => {
       const response = await this.client.post<{ success: boolean; message: string }>(
         '/ollama/configure-remote',
@@ -141,14 +249,20 @@ class API {
     })()
   }
 
-  async downloadCategoryTier(categorySlug: string, tierSlug: string): Promise<{
+  async downloadCategoryTier(
+    categorySlug: string,
+    tierSlug: string
+  ): Promise<{
     message: string
     categorySlug: string
     tierSlug: string
     resources: string[] | null
   }> {
     return catchInternal(async () => {
-      const response = await this.client.post('/zim/download-category-tier', { categorySlug, tierSlug })
+      const response = await this.client.post('/zim/download-category-tier', {
+        categorySlug,
+        tierSlug,
+      })
       return response.data
     })()
   }
@@ -165,10 +279,9 @@ class API {
 
   async downloadRemoteMapRegionPreflight(url: string) {
     return catchInternal(async () => {
-      const response = await this.client.post<{ filename: string; size: number } | { message: string }>(
-        '/maps/download-remote-preflight',
-        { url }
-      )
+      const response = await this.client.post<
+        { filename: string; size: number } | { message: string }
+      >('/maps/download-remote-preflight', { url })
       return response.data
     })()
   }
@@ -230,11 +343,14 @@ class API {
     })()
   }
 
-  async refreshManifests(): Promise<{ success: boolean; changed: Record<string, boolean> } | undefined> {
+  async refreshManifests(): Promise<
+    { success: boolean; changed: Record<string, boolean> } | undefined
+  > {
     return catchInternal(async () => {
-      const response = await this.client.post<{ success: boolean; changed: Record<string, boolean> }>(
-        '/manifests/refresh'
-      )
+      const response = await this.client.post<{
+        success: boolean
+        changed: Record<string, boolean>
+      }>('/manifests/refresh')
       return response.data
     })()
   }
@@ -285,10 +401,9 @@ class API {
 
   async getChatSuggestions(signal?: AbortSignal) {
     return catchInternal(async () => {
-      const response = await this.client.get<{ suggestions: string[] }>(
-        '/chat/suggestions',
-        { signal }
-      )
+      const response = await this.client.get<{ suggestions: string[] }>('/chat/suggestions', {
+        signal,
+      })
       return response.data.suggestions
     })()
   }
@@ -332,7 +447,12 @@ class API {
     })()
   }
 
-  async getAvailableModels(params: { query?: string; recommendedOnly?: boolean; limit?: number; force?: boolean }) {
+  async getAvailableModels(params: {
+    query?: string
+    recommendedOnly?: boolean
+    limit?: number
+    force?: boolean
+  }) {
     return catchInternal(async () => {
       const response = await this.client.get<{
         models: NomadOllamaModel[]
@@ -404,7 +524,9 @@ class API {
           let data: any
           try {
             data = JSON.parse(line.slice(6))
-          } catch { continue /* skip malformed chunks */ }
+          } catch {
+            continue /* skip malformed chunks */
+          }
 
           const streamError = chatStreamErrorMessage(data)
           if (streamError) throw new Error(streamError)
@@ -422,11 +544,7 @@ class API {
             onDoneReason?.(data.done_reason)
           }
 
-          onChunk(
-            data.message?.content ?? '',
-            data.message?.thinking ?? '',
-            data.done ?? false
-          )
+          onChunk(data.message?.content ?? '', data.message?.thinking ?? '', data.done ?? false)
         }
       }
     } finally {
@@ -436,14 +554,18 @@ class API {
 
   async getBenchmarkResults() {
     return catchInternal(async () => {
-      const response = await this.client.get<{ results: BenchmarkResult[], total: number }>('/benchmark/results')
+      const response = await this.client.get<{ results: BenchmarkResult[]; total: number }>(
+        '/benchmark/results'
+      )
       return response.data
     })()
   }
 
   async getLatestBenchmarkResult() {
     return catchInternal(async () => {
-      const response = await this.client.get<{ result: BenchmarkResult | null }>('/benchmark/results/latest')
+      const response = await this.client.get<{ result: BenchmarkResult | null }>(
+        '/benchmark/results/latest'
+      )
       return response.data
     })()
   }
@@ -457,13 +579,15 @@ class API {
 
   async getChatSessions() {
     return catchInternal(async () => {
-      const response = await this.client.get<Array<{
-        id: string
-        title: string
-        model: string | null
-        timestamp: string
-        lastMessage: string | null
-      }>>('/chat/sessions')
+      const response = await this.client.get<
+        Array<{
+          id: string
+          title: string
+          model: string | null
+          timestamp: string
+          lastMessage: string | null
+        }>
+      >('/chat/sessions')
       return response.data
     })()
   }
@@ -551,16 +675,28 @@ class API {
     })()
   }
 
-  async cleanupFailedEmbedJobs(): Promise<{ message: string; cleaned: number; filesDeleted: number } | undefined> {
+  async cleanupFailedEmbedJobs(): Promise<
+    { message: string; cleaned: number; filesDeleted: number } | undefined
+  > {
     return catchInternal(async () => {
-      const response = await this.client.delete<{ message: string; cleaned: number; filesDeleted: number }>('/rag/failed-jobs')
+      const response = await this.client.delete<{
+        message: string
+        cleaned: number
+        filesDeleted: number
+      }>('/rag/failed-jobs')
       return response.data
     })()
   }
 
-  async cancelAllEmbedJobs(): Promise<{ message: string; cancelled: number; filesDeleted: number } | undefined> {
+  async cancelAllEmbedJobs(): Promise<
+    { message: string; cancelled: number; filesDeleted: number } | undefined
+  > {
     return catchInternal(async () => {
-      const response = await this.client.delete<{ message: string; cancelled: number; filesDeleted: number }>('/rag/jobs')
+      const response = await this.client.delete<{
+        message: string
+        cancelled: number
+        filesDeleted: number
+      }>('/rag/jobs')
       return response.data
     })()
   }
@@ -581,7 +717,10 @@ class API {
 
   async embedSingleRAGFile(source: string, force: boolean = false) {
     return catchInternal(async () => {
-      const response = await this.client.post<{ message: string }>('/rag/files/embed', { source, force })
+      const response = await this.client.post<{ message: string }>('/rag/files/embed', {
+        source,
+        force,
+      })
       return response.data
     })()
   }
@@ -595,7 +734,9 @@ class API {
 
   async deleteRAGFile(source: string) {
     return catchInternal(async () => {
-      const response = await this.client.delete<{ message: string }>('/rag/files', { data: { source } })
+      const response = await this.client.delete<{ message: string }>('/rag/files', {
+        data: { source },
+      })
       return response.data
     })()
   }
@@ -697,6 +838,162 @@ class API {
         status: FallbackHotspotStatus
       }
     }>(`/system/fallback-hotspot/${cmd}`)
+    return response.data
+  }
+
+  // Sync Vault (JustInCase fork). Not wrapped in catchInternal, for the same reason as the
+  // hotspot block: the settings page polls quietly and shows the server's `message` (and
+  // `field`) itself, so HTTP errors propagate. No method here sends or returns a stored
+  // password or token; `password` and the sign-in paste are write-only inputs.
+  async getSyncVaultOverview(): Promise<SyncVaultOverview> {
+    const response = await this.client.get<{ success: boolean; data: SyncVaultOverview }>(
+      '/system/sync-vault/overview'
+    )
+    return response.data.data
+  }
+
+  async listSyncVaultRemotes(): Promise<SyncVaultRemoteListed[]> {
+    const response = await this.client.get<{ success: boolean; data: SyncVaultRemoteListed[] }>(
+      '/system/sync-vault/remotes'
+    )
+    return response.data.data
+  }
+
+  async createSyncVaultRemote(payload: SyncVaultRemoteInput) {
+    const response = await this.client.post<{
+      success: boolean
+      message: string
+      data: SyncVaultRemote
+    }>('/system/sync-vault/remotes', payload)
+    return response.data
+  }
+
+  async updateSyncVaultRemote(id: number, payload: SyncVaultRemoteInput) {
+    const response = await this.client.put<{
+      success: boolean
+      message: string
+      data: SyncVaultRemote
+    }>(`/system/sync-vault/remotes/${id}`, payload)
+    return response.data
+  }
+
+  async deleteSyncVaultRemote(id: number) {
+    const response = await this.client.delete<{
+      success: boolean
+      message: string
+      data: { deleted: true }
+    }>(`/system/sync-vault/remotes/${id}`)
+    return response.data
+  }
+
+  async testSyncVaultRemote(id: number) {
+    const response = await this.client.post<{
+      success: boolean
+      message: string
+      data: SyncVaultTestResult
+    }>(`/system/sync-vault/remotes/${id}/test`)
+    return response.data
+  }
+
+  async startSyncVaultSignIn(id: number) {
+    const response = await this.client.post<{
+      success: boolean
+      message: string
+      data: SyncVaultSigninStart
+    }>(`/system/sync-vault/remotes/${id}/oauth/start`)
+    return response.data
+  }
+
+  /** Exactly one of `redirect_url` (the 127.0.0.1:53682 address) or `token` (from rclone authorize). */
+  async finishSyncVaultSignIn(id: number, body: { redirect_url: string } | { token: string }) {
+    const response = await this.client.post<{
+      success: boolean
+      message: string
+      data: SyncVaultTestResult
+    }>(`/system/sync-vault/remotes/${id}/oauth/finish`, body)
+    return response.data
+  }
+
+  async listSyncVaultJobs(): Promise<SyncVaultJob[]> {
+    const response = await this.client.get<{ success: boolean; data: SyncVaultJob[] }>(
+      '/system/sync-vault/jobs'
+    )
+    return response.data.data
+  }
+
+  async createSyncVaultJob(payload: SyncVaultJobInput) {
+    const response = await this.client.post<{
+      success: boolean
+      message: string
+      data: SyncVaultJob
+    }>('/system/sync-vault/jobs', payload)
+    return response.data
+  }
+
+  async updateSyncVaultJob(id: number, payload: SyncVaultJobInput) {
+    const response = await this.client.put<{
+      success: boolean
+      message: string
+      data: SyncVaultJob
+    }>(`/system/sync-vault/jobs/${id}`, payload)
+    return response.data
+  }
+
+  /** `deleteFiles` also removes the copy, its Recently removed and its Restored folder. */
+  async deleteSyncVaultJob(id: number, deleteFiles: boolean = false) {
+    const response = await this.client.delete<{
+      success: boolean
+      message: string
+      data: { deleted: true; files_removed: boolean }
+    }>(`/system/sync-vault/jobs/${id}`, { params: deleteFiles ? { delete_files: 1 } : undefined })
+    return response.data
+  }
+
+  async runSyncVaultJob(id: number) {
+    const response = await this.client.post<{
+      success: boolean
+      message: string
+      data: SyncVaultRun
+    }>(`/system/sync-vault/jobs/${id}/run`)
+    return response.data
+  }
+
+  async cancelSyncVaultJob(id: number) {
+    const response = await this.client.post<{
+      success: boolean
+      message: string
+      data: SyncVaultRun
+    }>(`/system/sync-vault/jobs/${id}/cancel`)
+    return response.data
+  }
+
+  async listSyncVaultRuns(jobId: number): Promise<SyncVaultRun[]> {
+    const response = await this.client.get<{ success: boolean; data: SyncVaultRun[] }>(
+      `/system/sync-vault/jobs/${jobId}/runs`
+    )
+    return response.data.data
+  }
+
+  async getSyncVaultRunLog(runId: number): Promise<SyncVaultLogTail> {
+    const response = await this.client.get<{ success: boolean; data: SyncVaultLogTail }>(
+      `/system/sync-vault/runs/${runId}/log`
+    )
+    return response.data.data
+  }
+
+  async listSyncVaultRemoved(jobId: number): Promise<SyncVaultRemovedGroup[]> {
+    const response = await this.client.get<{ success: boolean; data: SyncVaultRemovedGroup[] }>(
+      `/system/sync-vault/jobs/${jobId}/removed`
+    )
+    return response.data.data
+  }
+
+  async restoreSyncVaultFile(jobId: number, stamp: string, path: string) {
+    const response = await this.client.post<{
+      success: boolean
+      message: string
+      data: SyncVaultRestoreResult
+    }>(`/system/sync-vault/jobs/${jobId}/removed/restore`, { stamp, path })
     return response.data
   }
 
@@ -812,9 +1109,7 @@ class API {
 
   async listCuratedMapCollections() {
     return catchInternal(async () => {
-      const response = await this.client.get<CollectionWithStatus[]>(
-        '/maps/curated-collections'
-      )
+      const response = await this.client.get<CollectionWithStatus[]>('/maps/curated-collections')
       return response.data
     })()
   }
@@ -921,17 +1216,17 @@ class API {
 
   async listCatalogLanguages() {
     return catchInternal(async () => {
-      const response =
-        await this.client.get<ListCatalogLanguagesResponse>('/zim/catalog-languages')
+      const response = await this.client.get<ListCatalogLanguagesResponse>('/zim/catalog-languages')
       return response.data.languages
     })()
   }
 
   async listCustomLibraries() {
     return catchInternal(async () => {
-      const response = await this.client.get<{ id: number; name: string; base_url: string; is_default: boolean }[]>(
-        '/zim/custom-libraries'
-      )
+      const response =
+        await this.client.get<
+          { id: number; name: string; base_url: string; is_default: boolean }[]
+        >('/zim/custom-libraries')
       return response.data
     })()
   }
@@ -1002,7 +1297,9 @@ class API {
     })()
   }
 
-  async cancelDownloadJob(jobId: string): Promise<{ success: boolean; message: string } | undefined> {
+  async cancelDownloadJob(
+    jobId: string
+  ): Promise<{ success: boolean; message: string } | undefined> {
     return catchInternal(async () => {
       const response = await this.client.post<{ success: boolean; message: string }>(
         `/downloads/jobs/${jobId}/cancel`
@@ -1011,7 +1308,9 @@ class API {
     })()
   }
 
-  async retryDownloadJob(jobId: string): Promise<{ success: boolean; message: string } | undefined> {
+  async retryDownloadJob(
+    jobId: string
+  ): Promise<{ success: boolean; message: string } | undefined> {
     return catchInternal(async () => {
       const response = await this.client.post<{ success: boolean; message: string }>(
         `/downloads/jobs/${jobId}/retry`
@@ -1024,7 +1323,7 @@ class API {
     return catchInternal(async () => {
       const response = await this.client.post<RunBenchmarkResponse>(
         `/benchmark/run${sync ? '?sync=true' : ''}`,
-        { benchmark_type: type },
+        { benchmark_type: type }
       )
       return response.data
     })()
@@ -1041,17 +1340,24 @@ class API {
 
   async submitBenchmark(benchmark_id: string, anonymous: boolean) {
     try {
-      const response = await this.client.post<SubmitBenchmarkResponse>('/benchmark/submit', { benchmark_id, anonymous })
+      const response = await this.client.post<SubmitBenchmarkResponse>('/benchmark/submit', {
+        benchmark_id,
+        anonymous,
+      })
       return response.data
     } catch (error: any) {
       // For 409 Conflict errors, throw a specific error that the UI can handle
       if (error.response?.status === 409) {
-        const err = new Error(error.response?.data?.error || 'This benchmark has already been submitted to the repository')
-          ; (err as any).status = 409
+        const err = new Error(
+          error.response?.data?.error ||
+            'This benchmark has already been submitted to the repository'
+        )
+        ;(err as any).status = 409
         throw err
       }
       // For other errors, extract the message and throw
-      const errorMessage = error.response?.data?.error || error.message || 'Failed to submit benchmark'
+      const errorMessage =
+        error.response?.data?.error || error.message || 'Failed to submit benchmark'
       throw new Error(errorMessage)
     }
   }
@@ -1138,10 +1444,10 @@ class API {
 
   async updateBuilderTag(benchmark_id: string, builder_tag: string) {
     return catchInternal(async () => {
-      const response = await this.client.post<UpdateBuilderTagResponse>(
-        '/benchmark/builder-tag',
-        { benchmark_id, builder_tag }
-      )
+      const response = await this.client.post<UpdateBuilderTagResponse>('/benchmark/builder-tag', {
+        benchmark_id,
+        builder_tag,
+      })
       return response.data
     })()
   }
@@ -1263,10 +1569,9 @@ class API {
 
   async getSetting(key: string) {
     return catchInternal(async () => {
-      const response = await this.client.get<{ key: string; value: any }>(
-        '/system/settings',
-        { params: { key } }
-      )
+      const response = await this.client.get<{ key: string; value: any }>('/system/settings', {
+        params: { key },
+      })
       return response.data
     })()
   }

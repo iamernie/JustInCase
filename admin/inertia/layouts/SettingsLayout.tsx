@@ -56,6 +56,7 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
       current: false,
     },
     { name: 'Fallback Hotspot', href: '/settings/fallback-hotspot', icon: IconWifi, current: false },
+    { name: 'Sync Vault', href: '/settings/sync-vault', icon: IconFolder, current: false },
     { name: 'System', href: '/settings/system', icon: IconSettings, current: false },
     { name: 'Advanced', href: '/settings/advanced', icon: IconAdjustments, current: false },
     { name: 'API Reference', href: '/reference', icon: IconCode, current: false },
