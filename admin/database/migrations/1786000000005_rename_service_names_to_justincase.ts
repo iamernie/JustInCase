@@ -7,7 +7,7 @@ export default class extends BaseSchema {
   async up(): Promise<void> {
     await this.db
       .rawQuery(
-        "UPDATE services SET service_name = CONCAT('justincase_', SUBSTRING(service_name, 7)) WHERE service_name LIKE 'nomad[_]%'"
+        "UPDATE services SET service_name = CONCAT('justincase_', SUBSTRING(service_name, 7)) WHERE service_name LIKE 'nomad\\_%'"
       )
       .exec()
   }
@@ -15,7 +15,7 @@ export default class extends BaseSchema {
   async down(): Promise<void> {
     await this.db
       .rawQuery(
-        "UPDATE services SET service_name = CONCAT('nomad_', SUBSTRING(service_name, 12)) WHERE service_name LIKE 'justincase[_]%'"
+        "UPDATE services SET service_name = CONCAT('nomad_', SUBSTRING(service_name, 12)) WHERE service_name LIKE 'justincase\\_%'"
       )
       .exec()
   }
