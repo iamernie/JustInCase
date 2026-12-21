@@ -13,6 +13,7 @@ import DocsController from '#controllers/docs_controller'
 import DrugReferenceController from '#controllers/drug_reference_controller'
 import DownloadsController from '#controllers/downloads_controller'
 import EasySetupController from '#controllers/easy_setup_controller'
+import FallbackHotspotController from '#controllers/fallback_hotspot_controller'
 import HomeController from '#controllers/home_controller'
 import MapsController from '#controllers/maps_controller'
 import NomadMdController from '#controllers/nomad_md_controller'
@@ -91,6 +92,10 @@ import {
 import { updateNomadMdSchema } from '#validators/nomad_md'
 import { searchDrugValidator, interactionsValidator } from '#validators/drug_reference'
 import { conditionDrugsValidator } from '#validators/conditions'
+import {
+  fallbackHotspotSettingsQueryValidator,
+  updateFallbackHotspotSettingsValidator,
+} from '#validators/fallbackHotspot'
 
 transmit.registerRoutes()
 
@@ -680,6 +685,32 @@ router
       summary: 'Update a system setting',
       tags: ['system'],
       request: updateSettingSchema,
+    })
+    documented(router.get('/fallback-hotspot/status', [FallbackHotspotController, 'status']), {
+      summary: 'Get fallback hotspot status',
+      tags: ['system'],
+    })
+    documented(router.get('/fallback-hotspot/settings', [FallbackHotspotController, 'getSettings']), {
+      summary: 'Get fallback hotspot settings (password only with reveal=1)',
+      tags: ['system'],
+      query: fallbackHotspotSettingsQueryValidator,
+    })
+    documented(router.put('/fallback-hotspot/settings', [FallbackHotspotController, 'saveSettings']), {
+      summary: 'Save fallback hotspot settings',
+      tags: ['system'],
+      request: updateFallbackHotspotSettingsValidator,
+    })
+    documented(router.post('/fallback-hotspot/start', [FallbackHotspotController, 'start']), {
+      summary: 'Start the fallback hotspot now',
+      tags: ['system'],
+    })
+    documented(router.post('/fallback-hotspot/stop', [FallbackHotspotController, 'stop']), {
+      summary: 'Stop the fallback hotspot now',
+      tags: ['system'],
+    })
+    documented(router.post('/fallback-hotspot/check', [FallbackHotspotController, 'check']), {
+      summary: 'Run a fallback hotspot connectivity check now',
+      tags: ['system'],
     })
   })
   .prefix('/api/system')

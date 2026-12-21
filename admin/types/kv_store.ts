@@ -108,6 +108,26 @@ export const KV_STORE_SCHEMA = {
   // herbal REMEDY sections stay hidden until this flips true. Defaults off
   // (null → false); flipped on after a clinician content-pass, not user-toggled.
   'drugReference.remediesEnabled': 'boolean',
+  // Fallback Hotspot (JustInCase fork): settings mirrored to the host agent's
+  // config.json by FallbackHotspotService, plus the last request id/time.
+  // Deliberately not in SETTINGS_KEYS, so the generic settings API can't read the PSK.
+  'fallbackHotspot.mode':                      'string',
+  'fallbackHotspot.ssid':                      'string',
+  'fallbackHotspot.psk':                       'string',
+  'fallbackHotspot.channel':                   'string',
+  'fallbackHotspot.band':                      'string',
+  'fallbackHotspot.hotspotIp':                 'string',
+  'fallbackHotspot.probeIntervalS':            'string',
+  'fallbackHotspot.failThreshold':             'string',
+  'fallbackHotspot.recoverThreshold':          'string',
+  'fallbackHotspot.minHotspotS':               'string',
+  'fallbackHotspot.manualOverrideS':           'string',
+  'fallbackHotspot.suppressIfWifiHasInternet': 'boolean',
+  'fallbackHotspot.ethInterface':              'string',
+  'fallbackHotspot.wlanInterface':             'string',
+  'fallbackHotspot.probes':                    'string',
+  'fallbackHotspot.lastRequestId':             'string',
+  'fallbackHotspot.lastRequestAt':             'string',
 } as const
 
 type KVTagToType<T extends string> = T extends 'boolean' ? boolean : string
