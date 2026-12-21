@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import Footer from '~/components/Footer'
+import BrandLogo from '~/components/BrandLogo'
 import ChatButton from '~/components/chat/ChatButton'
 import ChatModal from '~/components/chat/ChatModal'
 import useServiceInstalledStatus from '~/hooks/useServiceInstalledStatus'
@@ -45,10 +46,9 @@ export default function AppLayout({
         )}
         onClick={() => router.visit('/home')}
       >
-        <img
-          src="/nomad-primary.svg"
-          alt="Project NOMAD Logo"
-          className={compact ? 'h-12 w-12 object-contain' : 'h-40 w-40 object-contain'}
+        <BrandLogo
+          variant={compact ? 'horizontal' : 'stacked'}
+          className={compact ? 'h-12 w-auto object-contain' : 'h-40 w-40 object-contain'}
         />
         <h1
           className={classNames(
