@@ -51,6 +51,28 @@ data_drive_dev=''
 data_drive_type=''
 data_drive_fstype=''
 data_drive_desc=''
+# JustInCase: optional Raspberry Pi preparation (offered right after the data-drive step).
+PI_MODEL_FILE='/proc/device-tree/model'
+PROC_SWAPS='/proc/swaps'
+BOOT_CONFIG_TXT=''   # detected at runtime: /boot/firmware/config.txt (Bookworm+) or /boot/config.txt
+PI_GPU_MEM_MB=16
+ZRAM_GENERATOR_CONF='/etc/systemd/zram-generator.conf'
+JOURNALD_DROPIN='/etc/systemd/journald.conf.d/90-justincase-volatile.conf'
+JOURNALD_RUNTIME_MAX='64M'
+NESPI_UDEV_RULE='/etc/udev/rules.d/70-justincase-nespi-reset.rules'
+# RetroFlag NESPi 4 board: POWER switch on GPIO3 (low = off), RESET on GPIO2 (low = pressed),
+# power-enable on GPIO4 (high = "Pi is running", the board cuts power once it drops), LED on GPIO14.
+NESPI_CONFIG_LINES=(
+  'dtoverlay=gpio-shutdown,gpio_pin=3,active_low=1,gpio_pull=up'
+  'dtoverlay=gpio-poweroff,gpiopin=4,active_low=1'
+  'dtoverlay=gpio-key,gpio=2,active_low=1,gpio_pull=up,keycode=408'
+  'gpio=14=op,dh'
+)
+# systemd tags only KEY_POWER (116) gpio-keys as power switches; this lets logind see KEY_RESTART too.
+NESPI_UDEV_RULE_LINE='SUBSYSTEM=="input", KERNEL=="event*", SUBSYSTEMS=="platform", ATTRS{keys}=="408", TAG+="power-switch"'
+PI_PREP_STEPS=(update gpu swap logs nespi)
+pi_prep_reboot_reasons=()
+pi_prep_summary=()
 
 ###################################################################################################################################################################################################
 #                                                                                                                                                                                                 #
@@ -933,6 +955,581 @@ setup_data_drive() {
   warn_sd_card_wear
 }
 
+###################################################################################################
+# JustInCase: optional Raspberry Pi preparation. One menu, right after the data-drive step, offers
+# five standard, reversible tweaks for a headless Pi 4 appliance. Nothing is applied without a
+# choice in a dialog, anything already in place is reported and skipped, and the installer never
+# reboots: changes that need a reboot are listed at the end.
+###################################################################################################
+
+is_raspberry_pi() {
+  [[ -r "$PI_MODEL_FILE" ]] && tr -d '\0' < "$PI_MODEL_FILE" | grep -q 'Raspberry Pi'
+}
+
+find_boot_config_txt() {
+  local f
+  for f in /boot/firmware/config.txt /boot/config.txt; do
+    if [[ -f "$f" ]]; then printf '%s\n' "$f"; return 0; fi
+  done
+  return 1
+}
+
+# Prints the non-comment lines of a config.txt that apply to a Pi 4: lines before any section
+# filter and lines under [all] or [pi4]. Other filters ([pi5], [cm4], [none], ...) are skipped.
+config_txt_effective_lines() {
+  awk '
+    BEGIN { active = 1 }
+    { line = $0; gsub(/^[[:space:]]+|[[:space:]]+$/, "", line) }
+    line == "" || line ~ /^#/ { next }
+    line ~ /^\[.*\]$/ { s = tolower(line); active = (s == "[all]" || s == "[pi4]"); next }
+    active { print line }
+  ' "$1" 2>/dev/null
+}
+
+# Prints the effective (last) value of KEY in a config.txt, or nothing.
+config_txt_value() {
+  config_txt_effective_lines "$1" | awk -v k="$2" 'index($0, k "=") == 1 { v = substr($0, length(k) + 2) } END { if (v != "") print v }'
+}
+
+config_txt_has_line() {
+  config_txt_effective_lines "$1" | grep -Fxq -- "$2"
+}
+
+# GPIO2/GPIO3 double as the I2C pins; the NESPi buttons can't share them with an enabled I2C bus.
+config_txt_i2c_enabled() {
+  config_txt_effective_lines "$1" | grep -Eq '^dtparam=([^,]*,)*i2c(_arm)?(=(on|true|yes|1))?(,|$)'
+}
+
+# Comments out every effective KEY= line (keeping it visible, so the change is easy to undo).
+config_txt_disable_key() {
+  local file="$1" key="$2" tmp rc
+  tmp="$(mktemp)"
+  awk -v k="$key" '
+    BEGIN { active = 1 }
+    { line = $0; gsub(/^[[:space:]]+|[[:space:]]+$/, "", line) }
+    line ~ /^\[.*\]$/ { s = tolower(line); active = (s == "[all]" || s == "[pi4]") }
+    active && index(line, k "=") == 1 { print "#" $0 "  # disabled by JustInCase install_nomad.sh"; next }
+    { print }
+  ' "$file" > "$tmp" && sudo cp "$tmp" "$file"
+  rc=$?
+  rm -f "$tmp"
+  return $rc
+}
+
+# Appends LINES under an explicit [all] filter, so they apply even if the file ends inside [cm4] etc.
+append_config_txt_block() {
+  local file="$1" comment="$2"
+  shift 2
+  backup_once "$file"
+  { printf '\n[all]\n# JustInCase: %s (added by install_nomad.sh)\n' "$comment"; printf '%s\n' "$@"; } | sudo tee -a "$file" > /dev/null
+}
+
+pi_prep_queue_reboot() {
+  local r
+  for r in "${pi_prep_reboot_reasons[@]}"; do [[ "$r" == "$1" ]] && return 0; done
+  pi_prep_reboot_reasons+=("$1")
+}
+
+pi_prep_note() {
+  pi_prep_summary+=("$1")
+}
+
+# --- Step 1: full update + EEPROM/VL805 firmware -------------------------------------------------
+
+# True if any of the given package names is a kernel/boot-firmware package (needs a reboot).
+packages_need_reboot() {
+  local p
+  for p in "$@"; do
+    case "$p" in linux-image-*|raspberrypi-kernel|raspi-firmware|raspberrypi-bootloader) return 0 ;; esac
+  done
+  return 1
+}
+
+apt_noninteractive() {
+  sudo env DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@"
+}
+
+run_system_upgrade() {
+  local -a upgrades=()
+  echo -e "${YELLOW}#${RESET} Refreshing the package lists (apt-get update)...\\n"
+  sudo apt-get update || return 1
+  mapfile -t upgrades < <(apt-get -s full-upgrade 2>/dev/null | awk '$1 == "Inst" { print $2 }')
+  if (( ${#upgrades[@]} == 0 )); then
+    echo -e "${GREEN}#${RESET} All packages are already up to date.\\n"
+    pi_prep_note "System packages: already up to date"
+  else
+    echo -e "${YELLOW}#${RESET} Upgrading ${#upgrades[@]} package(s) with apt-get full-upgrade. This can take a long time on the first run...\\n"
+    apt_noninteractive full-upgrade || return 1
+    echo -e "${GREEN}#${RESET} System packages upgraded.\\n"
+    pi_prep_note "System packages: ${#upgrades[@]} upgraded"
+    if packages_need_reboot "${upgrades[@]}" || [[ -f /var/run/reboot-required ]]; then
+      pi_prep_queue_reboot "kernel / boot firmware packages were upgraded"
+    fi
+  fi
+}
+
+run_eeprom_update() {
+  local out
+  if ! command -v rpi-eeprom-update &> /dev/null; then
+    echo -e "${YELLOW}#${RESET} Installing rpi-eeprom (bootloader + VL805 USB firmware updater)...\\n"
+    apt_noninteractive install rpi-eeprom || { sudo apt-get update && apt_noninteractive install rpi-eeprom; } || return 1
+  fi
+  out="$(sudo rpi-eeprom-update 2>&1)"
+  printf '%s\n\n' "$out"
+  if grep -qi 'pending' <<< "$out"; then
+    echo -e "${YELLOW}#${RESET} An EEPROM update is already staged; it is applied at the next reboot.\\n"
+    pi_prep_queue_reboot "EEPROM / VL805 USB firmware update (staged earlier)"
+    pi_prep_note "EEPROM firmware: update staged earlier, reboot pending"
+  elif grep -q 'UPDATE AVAILABLE' <<< "$out"; then
+    echo -e "${YELLOW}#${RESET} Staging the EEPROM / VL805 firmware update (rpi-eeprom-update -a)...\\n"
+    sudo rpi-eeprom-update -a || return 1
+    pi_prep_queue_reboot "EEPROM / VL805 USB firmware update (staged; flashed during the reboot)"
+    pi_prep_note "EEPROM firmware: update staged, reboot pending"
+  else
+    echo -e "${GREEN}#${RESET} The bootloader EEPROM and VL805 firmware are already up to date.\\n"
+    pi_prep_note "EEPROM firmware: already up to date"
+  fi
+}
+
+prep_step_update() {
+  local mode="$1" choice='full'
+  if [[ "$mode" != recommended ]]; then
+    choice="$(whiptail --title "$WHIPTAIL_TITLE" --default-item full --menu "Full system update + firmware\n\nRuns apt-get update + full-upgrade (every Raspberry Pi OS package, including the kernel and Docker), then checks the bootloader EEPROM with rpi-eeprom-update. On the Pi 4 the EEPROM also carries the VL805 USB 3 controller firmware, which matters for USB SSD stability.\n\nThe first run can take 10-30 minutes. A kernel or EEPROM update needs a reboot: the installer does NOT reboot, it lists what needs one at the end." 22 78 3 \
+      "full" "Update packages + EEPROM/USB firmware (Recommended)" \
+      "eeprom" "EEPROM/USB firmware only" \
+      "skip" "Don't update now" 3>&1 1>&2 2>&3)" || choice='skip'
+  fi
+  case "$choice" in
+    full)
+      if ! run_system_upgrade; then
+        echo -e "${RED}#${RESET} The system upgrade failed (see the apt output above). Continuing; rerun it later with: sudo apt-get update && sudo apt-get full-upgrade\\n"
+        pi_prep_note "System packages: upgrade FAILED"
+      fi
+      ;;
+    eeprom) ;;
+    *) echo -e "${YELLOW}#${RESET} Skipping the system update.\\n"; pi_prep_note "System update: skipped"; return 0 ;;
+  esac
+  if ! run_eeprom_update; then
+    echo -e "${RED}#${RESET} The EEPROM check failed. Continuing; rerun it later with: sudo rpi-eeprom-update -a\\n"
+    pi_prep_note "EEPROM firmware: check FAILED"
+  fi
+}
+
+# --- Step 2: GPU memory split ----------------------------------------------------------------------
+
+running_gpu_mem_mb() {
+  local out
+  out="$(vcgencmd get_mem gpu 2>/dev/null)" || return 0
+  out="${out#gpu=}"
+  printf '%s\n' "${out%M}"
+}
+
+# applied | pending (set in config.txt, not yet booted with it) | not-applied | unavailable
+gpu_mem_status() {
+  local running
+  [[ -n "$BOOT_CONFIG_TXT" ]] || { echo unavailable; return 0; }
+  [[ "$(config_txt_value "$BOOT_CONFIG_TXT" gpu_mem)" == "$PI_GPU_MEM_MB" ]] || { echo not-applied; return 0; }
+  running="$(running_gpu_mem_mb)"
+  if [[ -n "$running" && "$running" != "$PI_GPU_MEM_MB" ]]; then echo pending; else echo applied; fi
+}
+
+prep_step_gpu() {
+  local mode="$1" current
+  case "$(gpu_mem_status)" in
+    unavailable)
+      echo -e "${YELLOW}#${RESET} No config.txt found (/boot/firmware/config.txt or /boot/config.txt); skipping the GPU memory split.\\n"
+      pi_prep_note "GPU memory: skipped (no config.txt)"
+      return 0 ;;
+    applied)
+      echo -e "${GREEN}#${RESET} GPU memory is already ${PI_GPU_MEM_MB} MB (gpu_mem in ${BOOT_CONFIG_TXT}). Nothing to do.\\n"
+      pi_prep_note "GPU memory: already ${PI_GPU_MEM_MB} MB"
+      return 0 ;;
+    pending)
+      echo -e "${YELLOW}#${RESET} gpu_mem=${PI_GPU_MEM_MB} is already set in ${BOOT_CONFIG_TXT}; it takes effect at the next reboot.\\n"
+      pi_prep_queue_reboot "gpu_mem=${PI_GPU_MEM_MB} (GPU memory split)"
+      pi_prep_note "GPU memory: already set, reboot pending"
+      return 0 ;;
+  esac
+
+  current="$(config_txt_value "$BOOT_CONFIG_TXT" gpu_mem)"
+  if [[ "$mode" != recommended ]] && ! whiptail --title "$WHIPTAIL_TITLE" --yesno "GPU memory split (headless)\n\nSets gpu_mem=${PI_GPU_MEM_MB} (the minimum) in ${BOOT_CONFIG_TXT}. Current: ${current:-firmware default, 76 MB on a Pi 4}.\n\nJustInCase runs headless (no desktop, camera or video decoding), so RAM reserved for the GPU is wasted. This hands roughly 60 MB back to MySQL and the containers.\n\nTakes effect after a reboot (listed at the end; the installer does not reboot). Undo: remove the JustInCase gpu_mem block from config.txt.\n\nApply it?" 20 78; then
+    echo -e "${YELLOW}#${RESET} Leaving the GPU memory split unchanged.\\n"
+    pi_prep_note "GPU memory: skipped"
+    return 0
+  fi
+
+  backup_once "$BOOT_CONFIG_TXT"
+  if { [[ -z "$current" ]] || config_txt_disable_key "$BOOT_CONFIG_TXT" gpu_mem; } &&
+     append_config_txt_block "$BOOT_CONFIG_TXT" "headless GPU memory split" "gpu_mem=${PI_GPU_MEM_MB}"; then
+    echo -e "${GREEN}#${RESET} gpu_mem=${PI_GPU_MEM_MB} written to ${BOOT_CONFIG_TXT} (backup: ${BOOT_CONFIG_TXT}.justincase.bak).\\n"
+    pi_prep_queue_reboot "gpu_mem=${PI_GPU_MEM_MB} (GPU memory split)"
+    pi_prep_note "GPU memory: set to ${PI_GPU_MEM_MB} MB, reboot pending"
+  else
+    echo -e "${RED}#${RESET} Could not update ${BOOT_CONFIG_TXT}. Continuing without the GPU memory change.\\n"
+    pi_prep_note "GPU memory: FAILED"
+  fi
+}
+
+# --- Step 3: swap in zram instead of on the SD card --------------------------------------------------
+
+swap_disk_entries() {
+  awk 'NR > 1 && $1 !~ /^\/dev\/zram/ { print $1 }' "$PROC_SWAPS" 2>/dev/null
+}
+
+swap_zram_active() {
+  awk 'NR > 1 && $1 ~ /^\/dev\/zram/ { found = 1 } END { exit !found }' "$PROC_SWAPS" 2>/dev/null
+}
+
+dphys_swapfile_enabled() {
+  systemctl is-enabled --quiet dphys-swapfile 2>/dev/null
+}
+
+# applied (zram, no dphys swap file) | no-swap (no SD swap file, no zram) | not-applied
+swap_status() {
+  if dphys_swapfile_enabled || swap_disk_entries | grep -Fxq /var/swap; then
+    echo not-applied
+  elif swap_zram_active; then
+    echo applied
+  else
+    echo no-swap
+  fi
+}
+
+setup_zram_swap() {
+  if swap_zram_active; then
+    echo -e "${GREEN}#${RESET} zram swap is already active.\\n"
+    return 0
+  fi
+  echo -e "${YELLOW}#${RESET} Installing systemd-zram-generator...\\n"
+  apt_noninteractive install systemd-zram-generator || { sudo apt-get update && apt_noninteractive install systemd-zram-generator; } || return 1
+  if [[ ! -s "$ZRAM_GENERATOR_CONF" ]]; then
+    printf '# JustInCase (install_nomad.sh): compressed swap in RAM instead of a swap file on the SD card\n[zram0]\nzram-size = ram / 2\nswap-priority = 100\n' \
+      | sudo tee "$ZRAM_GENERATOR_CONF" > /dev/null
+  else
+    echo -e "${YELLOW}#${RESET} ${ZRAM_GENERATOR_CONF} already exists; using it as-is.\\n"
+  fi
+  sudo systemctl daemon-reload
+  sudo systemctl start dev-zram0.swap
+  swap_zram_active
+}
+
+disable_dphys_swapfile() {
+  if dphys_swapfile_enabled || systemctl is-active --quiet dphys-swapfile 2>/dev/null; then
+    sudo systemctl disable --now dphys-swapfile
+  fi
+  if swap_disk_entries | grep -Fxq /var/swap; then
+    sudo swapoff /var/swap
+  fi
+  if command -v dphys-swapfile &> /dev/null; then
+    sudo dphys-swapfile uninstall
+  fi
+  ! swap_disk_entries | grep -Fxq /var/swap
+}
+
+prep_step_swap() {
+  local mode="$1" status choice='zram' current others
+  status="$(swap_status)"
+  current="$(swap_disk_entries | paste -sd ' ' -)"
+  others="$(swap_disk_entries | grep -Fvx /var/swap | paste -sd ' ' -)"
+  if [[ "$status" == applied ]]; then
+    echo -e "${GREEN}#${RESET} Swap is already zram (in RAM); there is no swap file on the SD card. Nothing to do.\\n"
+    [[ -n "$others" ]] && echo -e "${YELLOW}#${RESET} Other disk swap left alone: ${others}\\n"
+    pi_prep_note "Swap: already zram"
+    return 0
+  fi
+
+  if [[ "$mode" != recommended ]]; then
+    choice="$(whiptail --title "$WHIPTAIL_TITLE" --default-item zram --menu "Swap off the SD card\n\nCurrent disk swap: ${current:-none}$( [[ "$status" == no-swap ]] && printf ' (the SD swap file is already off, but there is no zram swap either)')\n\nRaspberry Pi OS swaps to a file on the SD card (dphys-swapfile, /var/swap); under memory pressure that is a stream of small writes that wears the card. zram keeps swap in compressed RAM: no disk writes, and faster than SD swap. It is set up with systemd-zram-generator (the standard systemd/Debian package) at half the RAM.\n\nThe SD swap file is switched off and deleted; dphys-swapfile stays installed (undo: sudo systemctl enable --now dphys-swapfile). Takes effect now." 24 78 3 \
+      "zram" "Swap in compressed RAM, SD swap off (Recommended)" \
+      "off" "SD swap off, no swap at all (risky with 2-4 GB RAM)" \
+      "skip" "Leave swap as it is" 3>&1 1>&2 2>&3)" || choice='skip'
+  fi
+
+  case "$choice" in
+    zram)
+      if ! setup_zram_swap; then
+        echo -e "${RED}#${RESET} zram swap could not be started; the SD swap file is left as it was.\\n"
+        pi_prep_note "Swap: zram setup FAILED (SD swap unchanged)"
+        return 1
+      fi ;;
+    off) ;;
+    *) echo -e "${YELLOW}#${RESET} Leaving swap unchanged.\\n"; pi_prep_note "Swap: skipped"; return 0 ;;
+  esac
+
+  if disable_dphys_swapfile; then
+    echo -e "${GREEN}#${RESET} The SD card swap file is off.$( [[ "$choice" == zram ]] && printf ' Swap now lives in zram.')\\n"
+    pi_prep_note "Swap: $( [[ "$choice" == zram ]] && printf 'zram, SD swap file off' || printf 'SD swap file off, no swap')"
+  else
+    echo -e "${RED}#${RESET} /var/swap is still active; check 'swapon --show' and 'systemctl status dphys-swapfile'.\\n"
+    pi_prep_note "Swap: turning off the SD swap file FAILED"
+  fi
+  [[ -n "$others" ]] && echo -e "${YELLOW}#${RESET} Other disk swap left alone: ${others}\\n"
+  return 0
+}
+
+# --- Step 4: system logs in RAM ----------------------------------------------------------------------
+
+# Prints the effective Storage= of journald from (concatenated) config text on stdin.
+journald_storage_from_text() {
+  awk '
+    /^[[:space:]]*[#;]/ { next }
+    /^[[:space:]]*\[/ { s = $0; gsub(/[[:space:]]/, "", s); in_journal = (s == "[Journal]"); next }
+    in_journal && /^[[:space:]]*Storage[[:space:]]*=/ { v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); gsub(/[[:space:]]+$/, "", v); storage = v }
+    END { print (storage == "" ? "auto" : storage) }
+  '
+}
+
+journald_storage() {
+  local text=''
+  if command -v systemd-analyze &> /dev/null; then
+    text="$(systemd-analyze cat-config systemd/journald.conf 2>/dev/null)"
+  fi
+  if [[ -z "$text" ]]; then
+    text="$(cat /etc/systemd/journald.conf /etc/systemd/journald.conf.d/*.conf 2>/dev/null)"
+  fi
+  printf '%s\n' "$text" | journald_storage_from_text
+}
+
+rsyslog_active() {
+  systemctl is-active --quiet rsyslog 2>/dev/null
+}
+
+# applied | not-applied (journal on disk) | rsyslog (journal in RAM, but rsyslog still writes /var/log)
+logs_status() {
+  case "$(journald_storage)" in
+    volatile|none) if rsyslog_active; then echo rsyslog; else echo applied; fi ;;
+    *) echo not-applied ;;
+  esac
+}
+
+prep_step_logs() {
+  local mode="$1" storage
+  storage="$(journald_storage)"
+  if [[ "$storage" == volatile || "$storage" == none ]]; then
+    echo -e "${GREEN}#${RESET} journald already keeps the system logs in RAM (Storage=${storage}).\\n"
+    pi_prep_note "System logs: already in RAM"
+  else
+    if [[ "$mode" != recommended ]] && ! whiptail --title "$WHIPTAIL_TITLE" --yesno "System logs to RAM\n\nsystemd-journald currently keeps the system logs on the SD card (Storage=${storage}, /var/log/journal). This switches it to Storage=volatile: the journal lives in RAM under /run, capped at ${JOURNALD_RUNTIME_MAX}, via the drop-in ${JOURNALD_DROPIN}.\n\nTrade-off: system logs are LOST ON EVERY REBOOT. That is acceptable for this appliance; NOMAD's own logs and database stay under ${NOMAD_DIR}.\n\nTakes effect now, no reboot. Undo: delete the drop-in and restart systemd-journald.\n\nApply it?" 20 78; then
+      echo -e "${YELLOW}#${RESET} Leaving the system logs on disk.\\n"
+      pi_prep_note "System logs: skipped"
+      return 0
+    fi
+    sudo mkdir -p "$(dirname "$JOURNALD_DROPIN")"
+    printf '# JustInCase (install_nomad.sh): keep the system journal in RAM so /var/log stops writing to the SD card.\n# Logs are lost on reboot. Delete this file and restart systemd-journald to undo.\n[Journal]\nStorage=volatile\nRuntimeMaxUse=%s\n' \
+      "$JOURNALD_RUNTIME_MAX" | sudo tee "$JOURNALD_DROPIN" > /dev/null
+    sudo systemctl restart systemd-journald
+    storage="$(journald_storage)"
+    if [[ "$storage" == volatile ]]; then
+      echo -e "${GREEN}#${RESET} journald now keeps the system logs in RAM (max ${JOURNALD_RUNTIME_MAX}). Old files in /var/log/journal are left in place but no longer written.\\n"
+      pi_prep_note "System logs: journald in RAM (${JOURNALD_RUNTIME_MAX} cap)"
+    else
+      echo -e "${RED}#${RESET} journald still reports Storage=${storage}; another drop-in may override ${JOURNALD_DROPIN} (check: systemd-analyze cat-config systemd/journald.conf).\\n"
+      pi_prep_note "System logs: FAILED (Storage=${storage})"
+      return 1
+    fi
+  fi
+
+  if rsyslog_active; then
+    if whiptail --title "$WHIPTAIL_TITLE" --yesno "rsyslog is also running. It copies the same messages into /var/log/syslog, messages, etc. on the SD card.\n\njournald already has them (now in RAM), so rsyslog is redundant here.\n\nStop and disable rsyslog? (Undo: sudo systemctl enable --now rsyslog)" 14 78; then
+      sudo systemctl disable --now rsyslog
+      echo -e "${GREEN}#${RESET} rsyslog stopped and disabled.\\n"
+      pi_prep_note "System logs: rsyslog disabled"
+    else
+      echo -e "${YELLOW}#${RESET} rsyslog left running; it keeps writing /var/log/* to the SD card.\\n"
+      pi_prep_note "System logs: rsyslog left running"
+    fi
+  fi
+}
+
+# --- Step 5: RetroFlag NESPi 4 safe shutdown ---------------------------------------------------------
+
+nespi_missing_config_lines() {
+  local line
+  for line in "${NESPI_CONFIG_LINES[@]}"; do
+    # With the UART on, GPIO14 is its TX pin, which idles high and lights the LED anyway.
+    if [[ "$line" == gpio=14=* && "$(config_txt_value "$BOOT_CONFIG_TXT" enable_uart)" == 1 ]]; then continue; fi
+    config_txt_has_line "$BOOT_CONFIG_TXT" "$line" || printf '%s\n' "$line"
+  done
+}
+
+# Prints the reason when config.txt already drives these pins some other way.
+nespi_conflict() {
+  local line
+  if config_txt_i2c_enabled "$BOOT_CONFIG_TXT"; then
+    echo "I2C is enabled (dtparam=i2c_arm=on) and owns GPIO2/GPIO3, the NESPi button pins"
+    return 0
+  fi
+  while IFS= read -r line; do
+    case "$line" in
+      dtoverlay=gpio-shutdown*|dtoverlay=gpio-poweroff*)
+        if ! printf '%s\n' "${NESPI_CONFIG_LINES[@]}" | grep -Fxq -- "$line"; then
+          echo "config.txt already has '${line}'"
+          return 0
+        fi ;;
+    esac
+  done < <(config_txt_effective_lines "$BOOT_CONFIG_TXT")
+  return 1
+}
+
+# True once the running kernel has a gpio-keys power key (i.e. the overlays are live, post-reboot).
+nespi_overlays_live() {
+  grep -qx '116' /sys/bus/platform/drivers/gpio-keys/*/keys 2>/dev/null
+}
+
+# applied | pending | not-applied | conflict | unavailable
+nespi_status() {
+  [[ -n "$BOOT_CONFIG_TXT" ]] || { echo unavailable; return 0; }
+  if [[ -n "$(nespi_missing_config_lines)" || ! -f "$NESPI_UDEV_RULE" ]]; then
+    if nespi_conflict > /dev/null; then echo conflict; else echo not-applied; fi
+  elif nespi_overlays_live; then
+    echo applied
+  else
+    echo pending
+  fi
+}
+
+prep_step_nespi() {
+  local mode="$1" reason
+  local -a missing=()
+  case "$(nespi_status)" in
+    unavailable)
+      echo -e "${YELLOW}#${RESET} No config.txt found; skipping the NESPi safe-shutdown setup.\\n"
+      pi_prep_note "NESPi safe shutdown: skipped (no config.txt)"
+      return 0 ;;
+    applied)
+      echo -e "${GREEN}#${RESET} The NESPi safe-shutdown overlays are already configured and active. Nothing to do.\\n"
+      pi_prep_note "NESPi safe shutdown: already active"
+      return 0 ;;
+    pending)
+      echo -e "${YELLOW}#${RESET} The NESPi safe-shutdown overlays are already in ${BOOT_CONFIG_TXT}; they take effect at the next reboot.\\n"
+      pi_prep_queue_reboot "NESPi safe-shutdown overlays (power/reset buttons)"
+      pi_prep_note "NESPi safe shutdown: already configured, reboot pending"
+      return 0 ;;
+    conflict)
+      reason="$(nespi_conflict)"
+      echo -e "${YELLOW}#${RESET} Not setting up the NESPi buttons: ${reason}. Resolve that in ${BOOT_CONFIG_TXT}, then rerun.\\n"
+      pi_prep_note "NESPi safe shutdown: skipped (${reason})"
+      return 0 ;;
+  esac
+
+  # Asked in recommended mode too: this step only makes sense inside the case.
+  if ! whiptail --title "$WHIPTAIL_TITLE" --scrolltext --yesno "RetroFlag NESPi 4 safe shutdown\n\nOnly for a Pi in a RetroFlag NESPi 4 case with the SAFE SHUTDOWN switch on the case's board set to ON.\n\nThe POWER button then shuts the Pi down cleanly (MySQL closes its files) before the case cuts power, and RESET does a clean reboot. It uses the kernel's own GPIO overlays in config.txt, with no script or daemon:\n - POWER (GPIO3) -> power key -> systemd clean poweroff\n - GPIO4 held high while running and dropped at the final poweroff, so the case cuts power\n - RESET (GPIO2) -> restart key -> clean reboot (plus a one-line udev rule)\n - case LED (GPIO14) on while running\n\nTakes effect after a reboot (listed at the end). Undo: remove the JustInCase block from config.txt and ${NESPI_UDEV_RULE}.\n\nIs this Pi in a NESPi 4 case with SAFE SHUTDOWN set to ON?" 24 78; then
+    echo -e "${YELLOW}#${RESET} Skipping the NESPi safe-shutdown setup.\\n"
+    pi_prep_note "NESPi safe shutdown: skipped"
+    return 0
+  fi
+
+  mapfile -t missing < <(nespi_missing_config_lines)
+  if (( ${#missing[@]} > 0 )) && ! append_config_txt_block "$BOOT_CONFIG_TXT" "RetroFlag NESPi 4 safe shutdown: POWER=GPIO3 poweroff, power-enable=GPIO4, RESET=GPIO2 reboot, LED=GPIO14" "${missing[@]}"; then
+    echo -e "${RED}#${RESET} Could not update ${BOOT_CONFIG_TXT}. Continuing without the NESPi setup.\\n"
+    pi_prep_note "NESPi safe shutdown: FAILED"
+    return 1
+  fi
+  if [[ ! -f "$NESPI_UDEV_RULE" ]]; then
+    sudo mkdir -p "$(dirname "$NESPI_UDEV_RULE")"
+    printf '# JustInCase (install_nomad.sh): let systemd-logind handle the NESPi RESET button (KEY_RESTART) as a clean reboot.\n%s\n' \
+      "$NESPI_UDEV_RULE_LINE" | sudo tee "$NESPI_UDEV_RULE" > /dev/null
+  fi
+  echo -e "${GREEN}#${RESET} NESPi safe shutdown configured in ${BOOT_CONFIG_TXT} and ${NESPI_UDEV_RULE}.\\n"
+  pi_prep_queue_reboot "NESPi safe-shutdown overlays (power/reset buttons)"
+  pi_prep_note "NESPi safe shutdown: configured, reboot pending"
+}
+
+# --- Menu -------------------------------------------------------------------------------------------
+
+pi_prep_step_title() {
+  case "$1" in
+    update) echo "1. Full update + EEPROM/USB firmware" ;;
+    gpu)    echo "2. GPU memory split: gpu_mem=${PI_GPU_MEM_MB}" ;;
+    swap)   echo "3. Swap in RAM (zram), off the SD card" ;;
+    logs)   echo "4. System logs to RAM (journald)" ;;
+    nespi)  echo "5. NESPi 4 case safe-shutdown buttons" ;;
+  esac
+}
+
+pi_prep_step_status() {
+  case "$1" in
+    update) echo check ;;
+    gpu)    gpu_mem_status ;;
+    swap)   swap_status ;;
+    logs)   logs_status ;;
+    nespi)  nespi_status ;;
+  esac
+}
+
+pi_prep_status_label() {
+  case "$1" in
+    applied)     echo "[done]" ;;
+    pending)     echo "[set, reboot pending]" ;;
+    rsyslog)     echo "[journal done, rsyslog on]" ;;
+    conflict)    echo "[pin conflict]" ;;
+    unavailable) echo "[no config.txt]" ;;
+    check)       echo "[checks when run]" ;;
+    *)           echo "[not applied]" ;;
+  esac
+}
+
+pi_prep_run_recommended() {
+  local step
+  whiptail --title "$WHIPTAIL_TITLE" --yesno "Apply the recommended set?\n\n 1. Full update: apt full-upgrade + EEPROM/USB3 firmware (long on a first run)\n 2. GPU memory: gpu_mem=${PI_GPU_MEM_MB} (after a reboot)\n 3. Swap: zram in RAM instead of the SD swap file\n 4. Logs: journald in RAM, ${JOURNALD_RUNTIME_MAX} cap (system logs lost on reboot)\n 5. NESPi 4 case buttons (asks first whether this Pi is in the case)\n\nSteps already in place are skipped. Choose No to go back and pick steps one by one, with details and variants." 20 78 || return 1
+  for step in "${PI_PREP_STEPS[@]}"; do
+    "prep_step_${step}" recommended
+  done
+  return 0
+}
+
+pi_prep_print_reboot_notice() {
+  local r
+  (( ${#pi_prep_reboot_reasons[@]} == 0 )) && return 0
+  echo -e "${YELLOW}#########################################################################${RESET}"
+  echo -e "${YELLOW}#${RESET} REBOOT NEEDED to finish the Raspberry Pi preparation (the installer never reboots by itself):"
+  for r in "${pi_prep_reboot_reasons[@]}"; do
+    echo -e "${YELLOW}#${RESET}   - ${r}"
+  done
+  echo -e "${YELLOW}#${RESET} Reboot when convenient with: sudo reboot   (NOMAD starts again on its own)"
+  echo -e "${YELLOW}#########################################################################${RESET}\\n"
+}
+
+pi_prep_print_summary() {
+  local line
+  if (( ${#pi_prep_summary[@]} == 0 )); then
+    echo -e "${YELLOW}#${RESET} Raspberry Pi preparation: nothing changed.\\n"
+    return 0
+  fi
+  echo -e "${GREEN}#${RESET} Raspberry Pi preparation summary:"
+  for line in "${pi_prep_summary[@]}"; do
+    echo -e "${GREEN}#${RESET}   - ${line}"
+  done
+  echo ""
+  pi_prep_print_reboot_notice
+}
+
+setup_pi_prep() {
+  local choice default_item='recommended' step
+  local -a items=()
+  echo -e "${YELLOW}#${RESET} Raspberry Pi preparation (optional)...\\n"
+  if ! is_raspberry_pi; then
+    echo -e "${YELLOW}#${RESET} This doesn't look like a Raspberry Pi (no 'Raspberry Pi' in ${PI_MODEL_FILE}); skipping the Pi preparation steps.\\n"
+    return 0
+  fi
+  BOOT_CONFIG_TXT="$(find_boot_config_txt)" || BOOT_CONFIG_TXT=''
+
+  while true; do
+    items=("recommended" "Apply the recommended set (all five, in this order)")
+    for step in "${PI_PREP_STEPS[@]}"; do
+      items+=("$step" "$(pi_prep_step_title "$step")  $(pi_prep_status_label "$(pi_prep_step_status "$step")")")
+    done
+    items+=("done" "Skip all / done: continue the installation")
+    choice="$(whiptail --title "$WHIPTAIL_TITLE" --default-item "$default_item" --menu "Raspberry Pi preparation (optional)\n\nStandard, reversible tweaks for a headless Pi 4 appliance. Pick a step to see what it does, apply the recommended set, or skip. Nothing changes without a confirmation, and the installer never reboots: anything that needs a reboot is listed at the end." 22 78 7 "${items[@]}" 3>&1 1>&2 2>&3)" || choice='done'
+    case "$choice" in
+      recommended) pi_prep_run_recommended && break ;;
+      update|gpu|swap|logs|nespi) "prep_step_${choice}" ask; default_item='done' ;;
+      *) break ;;
+    esac
+  done
+  pi_prep_print_summary
+}
+
 success_message() {
   echo -e "${GREEN}#${RESET} Project NOMAD installation completed successfully!\\n"
   echo -e "${GREEN}#${RESET} Installation files are located at /opt/project-nomad\\n\n"
@@ -941,6 +1538,7 @@ success_message() {
   echo -e "${GREEN}#${RESET} You can now access the management interface at http://localhost:8080 or http://${local_ip_address}:8080\\n"
   echo -e "${GREEN}#${RESET} Thank you for supporting Project NOMAD!\\n"
   warn_sd_card_wear
+  pi_prep_print_reboot_notice
 }
 
 ###################################################################################################################################################################################################
@@ -976,6 +1574,7 @@ main() {
   run_host_preflight "$preflight_compose_file"
 
   setup_data_drive
+  setup_pi_prep
   create_nomad_directory
   download_helper_scripts
   download_management_compose_file "$preflight_compose_file"

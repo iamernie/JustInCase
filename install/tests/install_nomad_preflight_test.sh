@@ -226,6 +226,287 @@ if command -v python3 >/dev/null 2>&1; then
 fi
 rm -f "$fstab_fixture" "$daemon_fixture"
 
+# JustInCase Pi preparation: placement and the never-reboot rule.
+prep_line=$(grep -n '^[[:space:]]*setup_pi_prep$' "$INSTALLER" | tail -n 1 | cut -d: -f1)
+if [[ -n "$prep_line" && "$prep_line" -gt "$drive_line" && "$prep_line" -lt "$create_line" ]]; then
+  pass "Pi preparation runs right after the data-drive setup and before the install directory"
+else
+  fail "Pi preparation runs right after the data-drive setup and before the install directory"
+fi
+if ! grep -vE '^[[:space:]]*#|echo|printf|whiptail' "$INSTALLER" |
+     grep -Eq '(^|[;&|]|\b(then|do|else)\b)[[:space:]]*(sudo[[:space:]]+)?(reboot|systemctl[[:space:]]+(reboot|kexec|poweroff)|shutdown[[:space:]]+-[rh])([[:space:];]|$)'; then
+  pass "the installer never reboots the Pi itself"
+else
+  fail "the installer never reboots the Pi itself"
+fi
+if [[ "${PI_PREP_STEPS[*]}" == "update gpu swap logs nespi" ]]; then
+  pass "Pi preparation order: update first, NESPi listener last"
+else
+  fail "Pi preparation order: update first, NESPi listener last"
+fi
+
+# Pi detection.
+model_fixture=$(mktemp)
+printf 'Raspberry Pi 4 Model B Rev 1.4\0' > "$model_fixture"
+if ( PI_MODEL_FILE="$model_fixture"; is_raspberry_pi ) &&
+   ! ( printf 'Generic x86 PC\0' > "$model_fixture"; PI_MODEL_FILE="$model_fixture"; is_raspberry_pi ) &&
+   ! ( PI_MODEL_FILE=/nonexistent/model; is_raspberry_pi ); then
+  pass "detects a Raspberry Pi from the device-tree model"
+else
+  fail "detects a Raspberry Pi from the device-tree model"
+fi
+rm -f "$model_fixture"
+
+# config.txt parsing: only lines that apply to a Pi 4 count.
+config_fixture=$(mktemp)
+cat > "$config_fixture" <<'CFG'
+# gpu_mem=8
+dtparam=audio=on
+gpu_mem=64
+[cm4]
+gpu_mem=256
+dtparam=i2c_arm=on
+[pi4]
+arm_boost=1
+[all]
+  enable_uart=1
+CFG
+if [[ "$(config_txt_value "$config_fixture" gpu_mem)" == 64 ]] &&
+   [[ "$(config_txt_value "$config_fixture" enable_uart)" == 1 ]] &&
+   [[ -z "$(config_txt_value "$config_fixture" gpu_mem_1024)" ]] &&
+   config_txt_has_line "$config_fixture" arm_boost=1 &&
+   ! config_txt_i2c_enabled "$config_fixture"; then
+  pass "config.txt values honour [all]/[pi4] filters and ignore comments and [cm4]"
+else
+  fail "config.txt values honour [all]/[pi4] filters and ignore comments and [cm4]"
+fi
+for i2c_line in 'dtparam=i2c_arm=on' 'dtparam=audio=on,i2c_arm=on' 'dtparam=i2c_arm'; do
+  printf '%s\n' "$i2c_line" > "$config_fixture"
+  config_txt_i2c_enabled "$config_fixture" || fail "detects I2C from '${i2c_line}'"
+done
+printf 'dtparam=i2c_arm=off\n' > "$config_fixture"
+if ! config_txt_i2c_enabled "$config_fixture"; then pass "I2C detection (on/off forms)"; else fail "I2C detection treats i2c_arm=off as off"; fi
+
+# GPU memory: status, then apply is idempotent and comments out the old value.
+printf 'dtparam=audio=on\ngpu_mem=64\n[cm4]\ngpu_mem=256\n' > "$config_fixture"
+if ( sudo() { "$@"; }
+     whiptail() { return 0; }
+     running_gpu_mem_mb() { echo 64; }
+     BOOT_CONFIG_TXT="$config_fixture"
+     [[ "$(gpu_mem_status)" == not-applied ]] || exit 1
+     prep_step_gpu ask > /dev/null
+     [[ "$(gpu_mem_status)" == pending ]] || exit 1
+     [[ "${pi_prep_reboot_reasons[*]}" == *gpu_mem=16* ]] || exit 1
+     prep_step_gpu ask > /dev/null
+     [[ "$(grep -c '^gpu_mem=16$' "$config_fixture")" == 1 ]] || exit 1
+     grep -q '^#gpu_mem=64' "$config_fixture" || exit 1
+     grep -q '^gpu_mem=256$' "$config_fixture" || exit 1
+     [[ "$(config_txt_value "$config_fixture" gpu_mem)" == 16 ]] || exit 1
+     (( ${#pi_prep_reboot_reasons[@]} == 1 )) || exit 1
+     running_gpu_mem_mb() { echo 16; }
+     [[ "$(gpu_mem_status)" == applied ]] ); then
+  pass "gpu_mem=16 is written once, queued for reboot, and reported as done after the reboot"
+else
+  fail "gpu_mem=16 is written once, queued for reboot, and reported as done after the reboot"
+  cat "$config_fixture"
+fi
+printf 'gpu_mem=64\n' > "$config_fixture"
+if ( sudo() { "$@"; }
+     whiptail() { return 1; }
+     BOOT_CONFIG_TXT="$config_fixture"
+     prep_step_gpu ask > /dev/null
+     [[ "$(cat "$config_fixture")" == gpu_mem=64 ]] && (( ${#pi_prep_reboot_reasons[@]} == 0 )) ); then
+  pass "declining the GPU step changes nothing"
+else
+  fail "declining the GPU step changes nothing"
+fi
+
+# Swap status from /proc/swaps.
+swaps_fixture=$(mktemp)
+if ( PROC_SWAPS="$swaps_fixture"
+     dphys_swapfile_enabled() { return 0; }
+     printf 'Filename\tType\tSize\tUsed\tPriority\n/var/swap\tfile\t102396\t0\t-2\n' > "$swaps_fixture"
+     [[ "$(swap_status)" == not-applied && "$(swap_disk_entries)" == /var/swap ]] || exit 1
+     dphys_swapfile_enabled() { return 1; }
+     printf 'Filename\tType\tSize\tUsed\tPriority\n/dev/zram0\tpartition\t1966076\t0\t100\n/dev/sda2\tpartition\t1000\t0\t-2\n' > "$swaps_fixture"
+     [[ "$(swap_status)" == applied && "$(swap_disk_entries)" == /dev/sda2 ]] || exit 1
+     swap_zram_active || exit 1
+     printf 'Filename\tType\tSize\tUsed\tPriority\n' > "$swaps_fixture"
+     [[ "$(swap_status)" == no-swap ]] && ! swap_zram_active ); then
+  pass "swap status: SD swap file, zram (other disk swap left alone), and no swap"
+else
+  fail "swap status: SD swap file, zram (other disk swap left alone), and no swap"
+fi
+if ( PROC_SWAPS="$swaps_fixture"
+     dphys_swapfile_enabled() { return 1; }
+     printf 'Filename\tType\tSize\tUsed\tPriority\n/dev/zram0\tpartition\t1966076\t0\t100\n' > "$swaps_fixture"
+     apt_noninteractive() { echo "UNEXPECTED apt"; }
+     whiptail() { echo "UNEXPECTED dialog"; return 0; }
+     out="$(prep_step_swap ask)"
+     [[ "$out" == *"already zram"* && "$out" != *UNEXPECTED* ]] ); then
+  pass "swap step reports zram as already done without prompting or installing"
+else
+  fail "swap step reports zram as already done without prompting or installing"
+fi
+rm -f "$swaps_fixture"
+
+# journald Storage= parsing (later drop-ins win; comments and other sections ignored).
+if [[ "$(printf '[Journal]\n#Storage=volatile\n' | journald_storage_from_text)" == auto ]] &&
+   [[ "$(printf '[Journal]\nStorage=persistent\n[Other]\nStorage=none\n# /etc/systemd/journald.conf.d/90.conf\n[Journal]\nStorage = volatile \n' | journald_storage_from_text)" == volatile ]]; then
+  pass "journald Storage= is read from the effective config"
+else
+  fail "journald Storage= is read from the effective config"
+fi
+if ( journald_storage() { echo volatile; }
+     rsyslog_active() { return 1; }
+     [[ "$(logs_status)" == applied ]] || exit 1
+     whiptail() { echo "UNEXPECTED dialog"; return 0; }
+     out="$(prep_step_logs ask)"
+     [[ "$out" == *"already keeps the system logs in RAM"* && "$out" != *UNEXPECTED* ]] || exit 1
+     rsyslog_active() { return 0; }
+     [[ "$(logs_status)" == rsyslog ]] || exit 1
+     journald_storage() { echo auto; }
+     [[ "$(logs_status)" == not-applied ]] ); then
+  pass "logs status: journal in RAM, rsyslog still writing, and on disk"
+else
+  fail "logs status: journal in RAM, rsyslog still writing, and on disk"
+fi
+
+# Update step: which upgrades need a reboot.
+if packages_need_reboot curl linux-image-6.6.31+rpt-rpi-v8 && packages_need_reboot raspi-firmware &&
+   ! packages_need_reboot curl docker-ce libc6; then
+  pass "kernel and boot-firmware upgrades queue a reboot, others don't"
+else
+  fail "kernel and boot-firmware upgrades queue a reboot, others don't"
+fi
+if ( sudo() { case "$1" in rpi-eeprom-update) if [[ "${2:-}" == -a ]]; then echo STAGED; else echo '*** UPDATE AVAILABLE ***'; fi ;; *) "$@" ;; esac; }
+     command() { [[ "$1" == -v && "$2" == rpi-eeprom-update ]] && return 0; builtin command "$@"; }
+     run_eeprom_update > /dev/null
+     [[ "${pi_prep_reboot_reasons[*]}" == *EEPROM* ]] || exit 1
+     pi_prep_reboot_reasons=()
+     sudo() { echo 'BOOTLOADER: up to date'; }
+     run_eeprom_update > /dev/null
+     (( ${#pi_prep_reboot_reasons[@]} == 0 )) ); then
+  pass "EEPROM update is staged and queued for reboot only when one is available"
+else
+  fail "EEPROM update is staged and queued for reboot only when one is available"
+fi
+
+# NESPi: config lines + udev rule are added once, conflicts are refused.
+udev_fixture_dir=$(mktemp -d)
+printf 'dtparam=audio=on\n[cm4]\notg_mode=1\n' > "$config_fixture"
+if ( sudo() { "$@"; }
+     whiptail() { return 0; }
+     nespi_overlays_live() { return 1; }
+     BOOT_CONFIG_TXT="$config_fixture"
+     NESPI_UDEV_RULE="${udev_fixture_dir}/70-justincase-nespi-reset.rules"
+     [[ "$(nespi_status)" == not-applied ]] || exit 1
+     prep_step_nespi ask > /dev/null
+     [[ "$(nespi_status)" == pending ]] || exit 1
+     prep_step_nespi ask > /dev/null
+     for l in "${NESPI_CONFIG_LINES[@]}"; do
+       [[ "$(grep -cFx -- "$l" "$config_fixture")" == 1 ]] || exit 1
+       config_txt_has_line "$config_fixture" "$l" || exit 1
+     done
+     grep -Fqx -- "$NESPI_UDEV_RULE_LINE" "$NESPI_UDEV_RULE" || exit 1
+     (( ${#pi_prep_reboot_reasons[@]} == 1 )) || exit 1
+     nespi_overlays_live() { return 0; }
+     [[ "$(nespi_status)" == applied ]] ); then
+  pass "NESPi overlays (under [all]) and udev rule are written once and queued for reboot"
+else
+  fail "NESPi overlays (under [all]) and udev rule are written once and queued for reboot"
+  cat "$config_fixture"
+fi
+printf 'enable_uart=1\n' > "$config_fixture"
+if ( BOOT_CONFIG_TXT="$config_fixture"; ! nespi_missing_config_lines | grep -q '^gpio=14' ); then
+  pass "NESPi LED line is skipped when the UART already drives GPIO14"
+else
+  fail "NESPi LED line is skipped when the UART already drives GPIO14"
+fi
+for conflict_cfg in 'dtparam=i2c_arm=on' 'dtoverlay=gpio-shutdown,gpio_pin=21'; do
+  printf '%s\n' "$conflict_cfg" > "$config_fixture"
+  if ( sudo() { echo "UNEXPECTED write"; }
+       whiptail() { echo "UNEXPECTED dialog"; return 0; }
+       BOOT_CONFIG_TXT="$config_fixture"
+       NESPI_UDEV_RULE="${udev_fixture_dir}/none.rules"
+       [[ "$(nespi_status)" == conflict ]] || exit 1
+       out="$(prep_step_nespi ask)"
+       [[ "$out" != *UNEXPECTED* && "$(cat "$config_fixture")" == "$conflict_cfg" ]] ); then
+    pass "NESPi setup refuses to touch config.txt when '${conflict_cfg}' already uses the pins"
+  else
+    fail "NESPi setup refuses to touch config.txt when '${conflict_cfg}' already uses the pins"
+  fi
+done
+if ( BOOT_CONFIG_TXT=''; [[ "$(nespi_status)" == unavailable && "$(gpu_mem_status)" == unavailable ]] ); then
+  pass "config.txt steps report n/a when there is no config.txt"
+else
+  fail "config.txt steps report n/a when there is no config.txt"
+fi
+rm -rf "$udev_fixture_dir" "$config_fixture" "${config_fixture}.justincase.bak"
+
+# Menu flow, with whiptail answers fed from a queue file ("<exit code> <stdout-for-menus>").
+wt_queue=$(mktemp)
+wt_stub() {
+  local answer code value
+  answer="$(head -n 1 "$wt_queue")"
+  sed -i '1d' "$wt_queue"
+  code="${answer%% *}"
+  value="${answer#* }"
+  [[ "$value" != "$answer" && -n "$value" ]] && printf '%s' "$value" >&2
+  return "${code:-1}"
+}
+menu_flow() {
+  # $1 = queued whiptail answers, one per line; prints the prep steps that ran, with their mode.
+  printf '%s\n' "$1" > "$wt_queue"
+  (
+    is_raspberry_pi() { return 0; }
+    find_boot_config_txt() { echo /nonexistent/config.txt; }
+    whiptail() { wt_stub "$@"; }
+    pi_prep_step_status() { echo not-applied; }
+    for s in "${PI_PREP_STEPS[@]}"; do eval "prep_step_${s}() { echo \"RAN ${s} \$1\"; }"; done
+    setup_pi_prep
+  ) 2>/dev/null | grep '^RAN' | paste -sd ',' -
+}
+if [[ "$(menu_flow $'0 recommended\n0')" == "RAN update recommended,RAN gpu recommended,RAN swap recommended,RAN logs recommended,RAN nespi recommended" ]]; then
+  pass "menu: the recommended set runs every step in order after one confirmation"
+else
+  fail "menu: the recommended set runs every step in order after one confirmation"
+fi
+if [[ -z "$(menu_flow '0 done')" && -z "$(menu_flow '1')" ]]; then
+  pass "menu: skip all (or Esc) applies nothing"
+else
+  fail "menu: skip all (or Esc) applies nothing"
+fi
+if [[ "$(menu_flow $'0 swap\n0 logs\n0 done')" == "RAN swap ask,RAN logs ask" ]]; then
+  pass "menu: individual steps run in ask mode and return to the menu"
+else
+  fail "menu: individual steps run in ask mode and return to the menu"
+fi
+if [[ "$(menu_flow $'0 recommended\n1\n0 gpu\n0 done')" == "RAN gpu ask" ]]; then
+  pass "menu: declining the recommended confirmation returns to the menu without applying anything"
+else
+  fail "menu: declining the recommended confirmation returns to the menu without applying anything"
+fi
+rm -f "$wt_queue"
+if ( PI_MODEL_FILE=/nonexistent/model
+     whiptail() { echo "UNEXPECTED dialog"; }
+     out="$(setup_pi_prep)"
+     [[ "$out" == *"doesn't look like a Raspberry Pi"* && "$out" != *UNEXPECTED* ]] ); then
+  pass "Pi preparation is skipped on non-Pi hardware"
+else
+  fail "Pi preparation is skipped on non-Pi hardware"
+fi
+if ( pi_prep_reboot_reasons=("gpu_mem=16 (GPU memory split)")
+     out="$(pi_prep_print_reboot_notice)"
+     [[ "$out" == *"REBOOT NEEDED"* && "$out" == *gpu_mem=16* && "$out" == *"sudo reboot"* ]] || exit 1
+     pi_prep_reboot_reasons=()
+     [[ -z "$(pi_prep_print_reboot_notice)" ]] ) &&
+   grep -A12 '^success_message()' "$INSTALLER" | grep -q 'pi_prep_print_reboot_notice'; then
+  pass "queued reboots are summarized (also at the end of the install), silent when none"
+else
+  fail "queued reboots are summarized (also at the end of the install), silent when none"
+fi
+
 side_effect_dir=$(mktemp -d)
 rmdir "$side_effect_dir"
 (
