@@ -232,6 +232,8 @@ count_bundled_files_in() {
 # Removes everything the installer created in /tmp and closes the run log. Registered as the EXIT trap.
 cleanup_on_exit() {
   local rc=$?
+  stop_pull_indicator
+  [[ -n "$jic_pull_raw_file" ]] && rm -f "$jic_pull_raw_file"
   cleanup_preflight_compose_file
   if [[ -n "$fetched_files_dir" && -d "$fetched_files_dir" ]]; then
     rm -rf "$fetched_files_dir"
@@ -641,9 +643,307 @@ download_helper_scripts() {
   echo -e "${GREEN}#${RESET} Helper scripts copied successfully to $start_script_path, $stop_script_path, and $update_script_path.\\n"
 }
 
+###################################################################################################
+# JustInCase: image pull presentation. Each image in the compose file is pulled on its own (same
+# `docker compose pull`, same images, same pull policy). The terminal gets one status line per
+# image, live progress bars while it downloads (see "Progress bars" below), and one "image ready"
+# line; the pull's detail goes to the install log, never through the run-log tee. `up -d` then
+# finds everything local (--quiet-pull keeps its always-policy re-check off the screen too).
+###################################################################################################
+
+JIC_PULL_TICK="${JIC_PULL_TICK:-1}"                       # seconds between indicator updates
+JIC_PULL_HEARTBEAT_SECS="${JIC_PULL_HEARTBEAT_SECS:-30}"  # seconds between heartbeat lines (no terminal)
+jic_pull_raw_file=''
+jic_pull_indicator_pid=''
+
+# Prints "<service> <image>" for every service with an image in a compose file, in file order.
+compose_service_images() {
+  awk '
+    /^services:[[:space:]]*$/ { in_services = 1; next }
+    in_services && /^[^[:space:]#]/ { in_services = 0 }
+    in_services && /^  [A-Za-z0-9._-]+:[[:space:]]*$/ { svc = $1; sub(/:$/, "", svc); next }
+    in_services && svc != "" && /^    image:[[:space:]]*[^[:space:]]/ {
+      img = $0
+      sub(/^    image:[[:space:]]*/, "", img); sub(/[[:space:]]+#.*$/, "", img); sub(/[[:space:]]*$/, "", img)
+      gsub(/["\047]/, "", img)
+      print svc, img; svc = ""
+    }
+  ' "$1"
+}
+
+# 1900000000 -> "1.9 GB" (decimal units, as `docker images` shows them).
+format_bytes() {
+  awk -v b="$1" 'BEGIN { if (b >= 1e9) printf "%.1f GB", b / 1e9; else if (b >= 1e6) printf "%d MB", b / 1e6 + 0.5; else printf "%d KB", b / 1e3 + 0.5 }'
+}
+
+# 192 -> "3m12s", 45 -> "45s".
+format_elapsed() {
+  local s="$1"
+  if (( s >= 60 )); then printf '%dm%02ds' $((s / 60)) $((s % 60)); else printf '%ds' "$s"; fi
+}
+
+# Reads raw `docker compose pull` output and prints "<done>/<total> layers" (a layer is done once
+# it is "Pull complete" or "Already exists"). Prints nothing if no layer lines are recognisable,
+# so the indicator falls back to elapsed time only.
+pull_layer_progress() {
+  awk '
+    {
+      id = ""
+      if (length($1) == 12 && $1 ~ /^[0-9a-f]+$/) id = $1
+      else if (length($2) == 12 && $2 ~ /^[0-9a-f]+$/) id = $2
+      if (id == "") next
+      if (!(id in seen)) { seen[id] = 1; total++ }
+      if (($0 ~ /Pull complete/ || $0 ~ /Already exists/) && !(id in done)) { done[id] = 1; finished++ }
+    }
+    END { if (total > 0) printf "%d/%d layers", finished, total }
+  ' "$1" 2>/dev/null
+}
+
+# Where the live indicator is drawn: the terminal device while the run log tees stdout (so it never
+# reaches the log), or stdout when that is a terminal and no log is active. Empty = no terminal:
+# print a plain heartbeat line every JIC_PULL_HEARTBEAT_SECS instead.
+pull_indicator_target() {
+  if [[ "$jic_log_active" == 'true' ]]; then
+    printf '%s' "$jic_log_tty"
+  elif [[ -t 1 ]]; then
+    printf '%s' /dev/stdout
+  fi
+}
+
+# Background loop: "#   | pulling... 1m42s, 6/11 layers" redrawn in place on TARGET, or a
+# "still pulling" line every heartbeat period. Exits by itself if the installer dies.
+pull_indicator_loop() {
+  local svc="$1" raw="$2" target="$3" parent="$4" start=$SECONDS last_beat=$SECONDS spin='|/-\' n=0 elapsed progress
+  while kill -0 "$parent" 2>/dev/null; do
+    sleep "$JIC_PULL_TICK"
+    elapsed="$(format_elapsed $((SECONDS - start)))"
+    progress="$(pull_layer_progress "$raw")"
+    if [[ -n "$target" ]]; then
+      printf '\r\033[K#   %s pulling... %s%s' "${spin:n++ % 4:1}" "$elapsed" "${progress:+, ${progress}}" >> "$target" 2>/dev/null
+    elif (( SECONDS - last_beat >= JIC_PULL_HEARTBEAT_SECS )); then
+      last_beat=$SECONDS
+      echo "#   still pulling ${svc}... ${elapsed} elapsed${progress:+, ${progress}}"
+    fi
+  done
+}
+
+# Stops the indicator and clears its line (also called from the exit handler on Ctrl-C/failure).
+stop_pull_indicator() {
+  local target
+  [[ -n "$jic_pull_indicator_pid" ]] || return 0
+  kill "$jic_pull_indicator_pid" 2>/dev/null
+  wait "$jic_pull_indicator_pid" 2>/dev/null
+  jic_pull_indicator_pid=''
+  target="$(pull_indicator_target)"
+  [[ -n "$target" ]] && printf '\r\033[K' >> "$target" 2>/dev/null
+  return 0
+}
+
+###################################################################################################
+# Progress bars. With a terminal to draw on, each image's pull shows live bars there and nothing
+# of it passes through the run-log tee:
+#   native - docker's own bars (`docker compose --progress tty`, compose v2.17+). Docker's stdout
+#            is the terminal so it sizes the bars to it; its stderr (the bar stream) is copied to
+#            the terminal and, condensed (pull_log_condense), to the log.
+#   bar    - compose without --progress: plain pull output, one installer-drawn bar (render_pull_bar),
+#            raw lines to the log.
+#   plain  - no terminal: raw output to the log, "still pulling" heartbeat lines (the indicator loop).
+# JIC_PULL_PROGRESS=native|bar|plain forces a mode; auto (default) picks as above.
+###################################################################################################
+
+JIC_PULL_PROGRESS="${JIC_PULL_PROGRESS:-auto}"
+JIC_PULL_BAR_TICK="${JIC_PULL_BAR_TICK:-1}"   # max seconds between bar redraws (heartbeat)
+
+pull_progress_mode() {
+  local target="$1"
+  case "$JIC_PULL_PROGRESS" in
+    native|bar|plain) echo "$JIC_PULL_PROGRESS"; return 0 ;;
+  esac
+  if [[ -z "$target" ]]; then
+    echo plain
+  elif sudo docker compose --help 2>/dev/null | grep -q -- '--progress'; then
+    echo native
+  else
+    echo bar
+  fi
+}
+
+# Docker's tty stream is a full redraw every ~100 ms. For the log: escape codes, spinners and
+# braille bars removed, and a line written only when an image's or layer's status changes
+# ("Downloading", "Extracting", "Pull complete", "Pulled", "Error ..."), so a long pull costs a few
+# lines per layer instead of thousands of near-identical frames. Other lines (the "Pulling 0/1"
+# header, daemon errors) are written once each.
+pull_log_condense() {
+  LC_ALL=C awk -v services="$1" '
+    BEGIN { n = split(services, s, /[ \n]+/); for (i = 1; i <= n; i++) if (s[i] != "") is_service[s[i]] = 1 }
+    function handle(line,   nf, f, i, key, sig, out) {
+      nf = split(line, f, /[ \t]+/)
+      key = ""; sig = ""; out = ""
+      for (i = 1; i <= nf; i++) {
+        if (f[i] == "" || f[i] ~ /[^ -~]/) continue       # spinners, ticks, braille bars
+        if (key == "" && f[i] !~ /[A-Za-z0-9]/) continue    # "[+]"
+        out = out (out == "" ? "" : " ") f[i]
+        if (key == "") { key = f[i]; continue }
+        if (f[i] ~ /^[A-Za-z]+:?$/) sig = sig " " f[i]
+      }
+      if (key == "") return
+      if (!(key in is_service) && key !~ /^[0-9a-f]{12}$/) sig = out
+      if ((key in seen) && seen[key] == sig) return
+      seen[key] = sig
+      print out
+      fflush()
+    }
+    {
+      gsub(/\033\[[0-9;?]*[A-Za-z]/, ""); gsub(/\033[()][A-Za-z0-9]/, "")
+      n = split($0, parts, /\r/)
+      for (p = 1; p <= n; p++) handle(parts[p])
+    }
+  '
+}
+
+# Sets REPLY to SIZE+UNIT ("12.3" "MB") in kB, integer math only.
+pull_size_kb() {
+  local num="$1" unit="$2" int frac=0 tenths
+  int="${num%%.*}"
+  if [[ "$num" == *.* ]]; then frac="${num#*.}"; frac="${frac:0:1}"; fi
+  tenths=$(( 10#${int:-0} * 10 + 10#${frac:-0} ))
+  case "$unit" in
+    GB) REPLY=$(( tenths * 100000 )) ;;
+    MB) REPLY=$(( tenths * 100 )) ;;
+    kB|KB) REPLY=$(( tenths / 10 )) ;;
+    *) REPLY=$(( tenths / 10000 )) ;;
+  esac
+}
+
+# Fallback bar: reads one image's plain `docker compose pull` output on stdin, passes every line
+# (escape codes removed) to stdout for the log, and redraws one bar on TERM_FD on every line and at
+# least every JIC_PULL_BAR_TICK seconds (spinner + elapsed time), so a slow layer never looks
+# frozen. Each layer counts half for its download and half for its extraction; the bar never moves
+# backwards. Clears its line at the end.
+render_pull_bar() {
+  local term_fd="$1" svc="$2" line rc id rest num sum count pct=0 shown=0 tick=0 width=30 hashes dashes
+  local -A layer_pct=()
+  local spin='|/-\' start=$SECONDS re_size='([0-9.]+)([kKMG]?B)/([0-9.]+)([kKMG]?B)' esc=$'\033' cr=$'\r'
+  while :; do
+    if IFS= read -r -t "$JIC_PULL_BAR_TICK" line; then rc=0; else rc=$?; fi
+    if (( rc == 0 )) || [[ -n "$line" ]]; then
+      while [[ "$line" =~ ${esc}\[[0-9\;?]*[A-Za-z] ]]; do line="${line/"${BASH_REMATCH[0]}"/}"; done
+      line="${line//${cr}/}"
+      printf '%s\n' "$line"
+      read -r id rest <<< "$line"
+      if [[ "$id" =~ ^[0-9a-f]{12}$ ]]; then
+        case "$rest" in
+          'Already exists'*|'Pull complete'*) layer_pct[$id]=100 ;;
+          'Download complete'*|'Verifying Checksum'*) layer_pct[$id]=50 ;;
+          Downloading*|Extracting*)
+            if [[ "$rest" =~ $re_size ]]; then
+              pull_size_kb "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"; num=$REPLY
+              pull_size_kb "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}"
+              if (( REPLY > 0 )); then num=$(( num * 50 / REPLY )); else num=0; fi
+              (( num > 50 )) && num=50
+              [[ "$rest" == Extracting* ]] && num=$(( num + 50 ))
+              layer_pct[$id]=$num
+            fi ;;
+          *) [[ -n "${layer_pct[$id]:-}" ]] || layer_pct[$id]=0 ;;
+        esac
+      fi
+    elif (( rc <= 128 )); then
+      break   # end of the pull output
+    fi
+    sum=0; count=${#layer_pct[@]}
+    for id in "${!layer_pct[@]}"; do sum=$(( sum + layer_pct[$id] )); done
+    pct=0
+    (( count > 0 )) && pct=$(( sum / count ))
+    (( pct > shown )) && shown=$pct
+    printf -v hashes '%*s' $(( shown * width / 100 )) ''
+    printf -v dashes '%*s' $(( width - shown * width / 100 )) ''
+    printf '\r\033[K#   %s [%s%s] %3d%%  %s %s' "$svc" "${hashes// /#}" "${dashes// /-}" "$shown" \
+      "${spin:tick++ % 4:1}" "$(format_elapsed $((SECONDS - start)))" >&"$term_fd"
+  done
+  printf '\r\033[K' >&"$term_fd"
+}
+
+# Prints an echo -e style line. While bars are drawn straight on the terminal (pull_term), it goes
+# straight there too, plus the log (colour stripped), so it cannot race the bars through the tee.
+pull_say() {
+  if [[ -n "$pull_term" ]]; then
+    echo -e "$1" >&"$pull_term"
+    echo -e "$1" | strip_ansi >> "$log_dest"
+  else
+    echo -e "$1"
+  fi
+}
+
+pull_management_images() {
+  local compose_file="${1:-${NOMAD_DIR}/compose.yml}" pairs=() pair svc image total i=0 rc start size log_dest=/dev/null
+  local target mode pull_term=''
+  mapfile -t pairs < <(compose_service_images "$compose_file")
+  total=${#pairs[@]}
+  (( total > 0 )) || return 0   # nothing recognisable: `up -d` pulls exactly as before
+  local log_note=''
+  if [[ "$jic_log_active" == 'true' ]]; then
+    log_dest="$JIC_INSTALL_LOG"
+    log_note='; the full docker output goes to the install log'
+  fi
+
+  target="$(pull_indicator_target)"
+  mode="$(pull_progress_mode "$target")"
+  [[ "$mode" != plain && -n "$target" ]] && exec {pull_term}>>"$target"
+  [[ -n "$pull_term" ]] || mode=plain
+
+  echo -e "${YELLOW}#${RESET} Downloading ${total} container images. On a first install this can take a while${log_note}.\\n"
+  for pair in "${pairs[@]}"; do
+    i=$((i + 1)); svc="${pair%% *}"; image="${pair#* }"
+    pull_say "${YELLOW}#${RESET} Pulling ${svc} image (${i} of ${total})..."
+    jic_pull_raw_file="$(mktemp)"
+    echo "---- docker compose pull ${svc} (${image}), ${mode} display; the terminal shows progress bars / a summary ----" >> "$log_dest"
+    start=$SECONDS
+    # None of these touch stdout/stderr, so the run-log tee never sees the pull: bars are drawn
+    # on the terminal fd, the log copy is appended straight to the log file.
+    case "$mode" in
+      native)
+        { sudo docker compose --progress tty -p project-nomad -f "$compose_file" pull "$svc" 2>&1 >&"$pull_term"; } |
+          tee -a "/dev/fd/${pull_term}" | pull_log_condense "$svc" | tee "$jic_pull_raw_file" >> "$log_dest"
+        rc=${PIPESTATUS[0]} ;;
+      bar)
+        sudo docker compose -p project-nomad -f "$compose_file" pull "$svc" 2>&1 |
+          render_pull_bar "$pull_term" "$svc" | tee "$jic_pull_raw_file" >> "$log_dest"
+        rc=${PIPESTATUS[0]} ;;
+      *)
+        pull_indicator_loop "$svc" "$jic_pull_raw_file" "$target" "$$" &
+        jic_pull_indicator_pid=$!
+        sudo docker compose -p project-nomad -f "$compose_file" pull "$svc" 2>&1 | tee "$jic_pull_raw_file" | strip_ansi >> "$log_dest"
+        rc=${PIPESTATUS[0]}
+        stop_pull_indicator ;;
+    esac
+    echo "---- end of docker compose pull ${svc}, exit code ${rc} ----" >> "$log_dest"
+
+    if (( rc != 0 )); then
+      echo -e "${RED}#${RESET} Failed to download the ${svc} image (${image})."
+      if [[ "$jic_log_active" == 'true' ]]; then
+        echo -e "${RED}#${RESET} The raw docker error is in the install log: ${JIC_INSTALL_LOG} (search for \"docker compose pull ${svc}\")."
+      else
+        echo -e "${RED}#${RESET} Last lines from docker:"
+        tail -n 15 "$jic_pull_raw_file" | strip_ansi | sed 's/^/    /'
+      fi
+      echo -e "${YELLOW}#${RESET} Check your network connection and try again. If the error is 'denied' or 'unauthorized' pulling ghcr.io/iamernie/justincase, make the GHCR packages public or run 'sudo docker login ghcr.io' first."
+      rm -f "$jic_pull_raw_file"; jic_pull_raw_file=''
+      exit 1
+    fi
+    rm -f "$jic_pull_raw_file"; jic_pull_raw_file=''
+
+    size="$(sudo docker image inspect --format '{{.Size}}' "$image" 2>/dev/null)"
+    [[ "$size" =~ ^[0-9]+$ ]] && size="$(format_bytes "$size"), " || size=''
+    pull_say "${GREEN}#${RESET} ${svc} image ready (${size}$(format_elapsed $((SECONDS - start))))\\n"
+  done
+  [[ -n "$pull_term" ]] && exec {pull_term}>&-
+  echo -e "${GREEN}#${RESET} All ${total} container images downloaded.\\n"
+}
+
 start_management_containers() {
+  pull_management_images "${NOMAD_DIR}/compose.yml"
   echo -e "${YELLOW}#${RESET} Starting management containers using docker compose...\\n"
-  if ! sudo docker compose -p project-nomad -f "${NOMAD_DIR}/compose.yml" up -d; then
+  if ! sudo docker compose -p project-nomad -f "${NOMAD_DIR}/compose.yml" up -d --quiet-pull; then
     echo -e "${RED}#${RESET} Failed to start management containers. Please check the logs and try again."
     echo -e "${YELLOW}#${RESET} If the error is 'denied' or 'unauthorized' pulling ghcr.io/iamernie/justincase, make the GHCR packages public or run 'sudo docker login ghcr.io' first."
     exit 1

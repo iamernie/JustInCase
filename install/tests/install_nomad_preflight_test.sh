@@ -1059,6 +1059,273 @@ else
   cat /tmp/nomad-preflight-main-test.out
 fi
 
+###################################################################################################
+# Image pull presentation: per-image status lines on the terminal, raw docker output in the log
+# only, short failure message. Fake docker on PATH; no network, no real images.
+###################################################################################################
+pull_tmp=$(mktemp -d)
+pull_bin="${pull_tmp}/bin"
+mkdir -p "$pull_bin"
+# docker: `compose ... pull <svc>` prints layer lines (raw-only markers), sleeping $FAKE_PULL_SLEEP
+# mid-pull; fails like a registry denial for $FAKE_PULL_FAIL; `image inspect` reports 1.9 GB.
+# `compose --help` lists --progress only with FAKE_COMPOSE_PROGRESS=1; `compose --progress tty
+# ... pull` writes compose-style redraw frames (cursor-up, colour, spinners) to stderr.
+cat > "${pull_bin}/docker" <<'EOF'
+#!/bin/bash
+echo "docker $*" >> "${PULL_CALL_LOG:-/dev/null}"
+if [[ "$1" == compose ]]; then
+  svc="${*: -1}"
+  case " $* " in
+    *" --help "*)
+      echo "Usage:  docker compose [OPTIONS] COMMAND"
+      [[ "${FAKE_COMPOSE_PROGRESS:-}" == 1 ]] && echo "      --progress string   Set type of progress output (auto, tty, plain, json, quiet)"
+      exit 0 ;;
+    *" --progress tty "*" pull "*)
+      up=''
+      frame() {  # header, service line, layer line
+        printf '%s\033[?25l[+] Pulling %s\033[K\n \033[33m%s\033[0m\033[K\n   %s\033[K\n   \033[32m✔\033[0m 0f0f0f0f0f0f Already exists     0.0s\033[K\n' "$up" "$1" "$2" "$3" >&2
+        up=$'\033[4A\033[0G'
+      }
+      frame 0/1 "⠋ ${svc} [⣀⣀] Pulling     0.1s" "⠋ a1b2c3d4e5f6 Pulling fs layer     0.1s"
+      if [[ "$svc" == "${FAKE_PULL_FAIL:-}" ]]; then
+        frame 1/1 "✘ ${svc} Error Head \"https://registry/v2/x/manifests/main\": denied     0.3s" "⠿ a1b2c3d4e5f6 Waiting     0.3s"
+        echo "Error response from daemon: RAW-ERROR denied for ${svc}" >&2
+        exit 18
+      fi
+      for s in 1.2 5.0 12.3; do
+        frame 0/1 "⠙ ${svc} [⣿⣀] ${s}MB / 30MB Pulling     0.${s%.*}s" "⠙ a1b2c3d4e5f6 Downloading [==>      ]  ${s}MB/30MB     0.${s%.*}s"
+      done
+      sleep "${FAKE_PULL_SLEEP:-0}"
+      frame 0/1 "⠹ ${svc} [⣿⣿] Pulling     0.8s" "⠹ a1b2c3d4e5f6 Extracting [=====>   ]  20MB/30MB     0.8s"
+      frame 1/1 "✔ ${svc} Pulled     1.0s" "✔ a1b2c3d4e5f6 Pull complete     0.9s"
+      printf '\033[?25h' >&2
+      exit 0 ;;
+    *" pull "*)
+      if [[ "$svc" == "${FAKE_PULL_FAIL:-}" ]]; then
+        printf ' %s Pulling\n' "$svc"
+        echo "Error response from daemon: RAW-ERROR denied for ${svc}" >&2
+        exit 18
+      fi
+      printf ' %s Pulling\n a1b2c3d4e5f6 Pulling fs layer\n 0f0f0f0f0f0f Already exists\n' "$svc"
+      sleep "${FAKE_PULL_SLEEP:-0}"
+      printf ' a1b2c3d4e5f6 Downloading [==>    ]  1.2MB/30MB RAW-LAYER\n a1b2c3d4e5f6 Pull complete\n %s Pulled\n' "$svc"
+      exit 0 ;;
+    *" up "*) echo "up $*"; exit 0 ;;
+  esac
+fi
+[[ "$1 $2" == "image inspect" ]] && { echo 1900000000; exit 0; }
+exit 0
+EOF
+chmod +x "${pull_bin}/docker"
+export PULL_CALL_LOG="${pull_tmp}/calls.log"
+pull_compose="${INSTALLER%/*}/management_compose.yaml"
+
+expected_images=$'admin ghcr.io/iamernie/justincase:main\ndozzle amir20/dozzle:v10.0\nmysql mysql:8.0\nredis redis:7-alpine\ndisk-collector ghcr.io/iamernie/justincase-disk-collector:main'
+if [[ "$(compose_service_images "$pull_compose")" == "$expected_images" ]]; then
+  pass "image pull: the five compose services and their images are read in file order"
+else
+  fail "image pull: the five compose services and their images are read in file order"
+  compose_service_images "$pull_compose"
+fi
+printf ' admin Pulling\n aaaaaaaaaaaa Pulling fs layer\n bbbbbbbbbbbb Pulling fs layer\n cccccccccccc Already exists\n aaaaaaaaaaaa Downloading [=> ] 1MB/9MB\n aaaaaaaaaaaa Pull complete\n' > "${pull_tmp}/progress"
+printf 'something unexpected\n' > "${pull_tmp}/noprogress"
+if [[ "$(pull_layer_progress "${pull_tmp}/progress")" == '2/3 layers' ]] &&
+   [[ -z "$(pull_layer_progress "${pull_tmp}/noprogress")" ]] &&
+   [[ "$(format_bytes 1900000000)" == '1.9 GB' && "$(format_bytes 41500000)" == '42 MB' ]] &&
+   [[ "$(format_elapsed 192)" == '3m12s' && "$(format_elapsed 45)" == '45s' ]]; then
+  pass "image pull: layer progress parsed from docker output (empty when unrecognisable), sizes and times formatted"
+else
+  fail "image pull: layer progress parsed from docker output (empty when unrecognisable), sizes and times formatted"
+fi
+
+# pull_child "<log path>" "<body>": like log_child, with the fake docker on PATH.
+pull_child() {
+  : > "$PULL_CALL_LOG"
+  bash -c "$LOG_CHILD" _ "$INSTALLER" "$1" "$pull_bin" "$2" > "${pull_tmp}/out" 2>&1 < /dev/null
+}
+pull_log="${pull_tmp}/ok.log"
+pull_child "$pull_log" "jic_log_tty=''; pull_management_images '$pull_compose'; echo AFTER-PULL"
+pull_rc=$?
+expected_terminal=$'# Logging this run to '"$pull_log"$'\n\n# Downloading 5 container images. On a first install this can take a while; the full docker output goes to the install log.\n'
+n=0
+for svc in admin dozzle mysql redis disk-collector; do
+  n=$((n + 1))
+  expected_terminal+=$'\n'"# Pulling ${svc} image (${n} of 5)..."$'\n'"# ${svc} image ready (1.9 GB, 0s)"$'\n'
+done
+expected_terminal+=$'\n# All 5 container images downloaded.\n\nAFTER-PULL'
+actual_terminal="$(sed -e 's/\x1b\[[0-9;]*m//g' "${pull_tmp}/out" | grep -v '^# Install log: ')"
+if [[ "$pull_rc" == 0 && "$actual_terminal" == "$expected_terminal" ]]; then
+  pass "image pull (no terminal): one status line and one 'image ready (size)' line per image, in order"
+else
+  fail "image pull (no terminal): one status line and one 'image ready (size)' line per image, in order"
+  diff <(echo "$expected_terminal") <(echo "$actual_terminal")
+fi
+if ! grep -Eq 'RAW-LAYER|Pull complete|Pulling fs layer|Already exists|---- ' "${pull_tmp}/out" &&
+   [[ "$(grep -c 'RAW-LAYER' "$pull_log")" == 5 ]] &&
+   [[ "$(grep -c '^---- docker compose pull .*, plain display; ' "$pull_log")" == 5 ]] &&
+   grep -Fxq -- '---- end of docker compose pull disk-collector, exit code 0 ----' "$pull_log" &&
+   grep -Fxq '# Pulling mysql image (3 of 5)...' "$pull_log" && grep -Fxq '# mysql image ready (1.9 GB, 0s)' "$pull_log" &&
+   [[ "$(grep -o 'pull [a-z-]*$' "$PULL_CALL_LOG" | tr '\n' ' ')" == 'pull admin pull dozzle pull mysql pull redis pull disk-collector ' ]]; then
+  pass "image pull: raw layer output lands only in the log (framed per image); each service pulled once, in order"
+else
+  fail "image pull: raw layer output lands only in the log (framed per image); each service pulled once, in order"
+  cat "${pull_tmp}/out" "$pull_log" "$PULL_CALL_LOG"
+fi
+
+pull_log="${pull_tmp}/fail.log"
+pull_child "$pull_log" "jic_log_tty=''; export FAKE_PULL_FAIL=mysql; pull_management_images '$pull_compose'; echo CONTINUED"
+pull_rc=$?
+if [[ "$pull_rc" == 1 ]] && ! grep -q CONTINUED "${pull_tmp}/out" &&
+   grep -Fq "Failed to download the mysql image (mysql:8.0)." "${pull_tmp}/out" &&
+   grep -Fq "The raw docker error is in the install log: ${pull_log} (search for \"docker compose pull mysql\")." "${pull_tmp}/out" &&
+   grep -Fq "sudo docker login ghcr.io" "${pull_tmp}/out" &&
+   grep -Fq $'\033[1;31m#\033[0m Failed to download' "${pull_tmp}/out" &&
+   ! grep -q 'RAW-ERROR' "${pull_tmp}/out" && grep -q 'RAW-ERROR denied for mysql' "$pull_log" &&
+   grep -Fxq -- '---- end of docker compose pull mysql, exit code 18 ----' "$pull_log" &&
+   ! grep -q 'pull redis' "$PULL_CALL_LOG" && grep -Fq 'exit code 1 ====' "$pull_log"; then
+  pass "image pull failure: short red message names the image and points at the log; raw error only in the log; install stops"
+else
+  fail "image pull failure: short red message names the image and points at the log; raw error only in the log; install stops"
+  cat "${pull_tmp}/out" "$pull_log"
+fi
+if ( PATH="${pull_bin}:$PATH"; sudo() { "$@"; }; jic_log_active='false'; export FAKE_PULL_FAIL=admin
+     pull_management_images "$pull_compose" ) > "${pull_tmp}/out" 2>&1; then
+  fail "image pull failure without a run log: shows the last docker lines instead of a log pointer"
+elif grep -Fq "Failed to download the admin image" "${pull_tmp}/out" && grep -Fq '    Error response from daemon: RAW-ERROR denied for admin' "${pull_tmp}/out" &&
+     ! grep -Fq 'install log' "${pull_tmp}/out"; then
+  pass "image pull failure without a run log: shows the last docker lines instead of a log pointer"
+else
+  fail "image pull failure without a run log: shows the last docker lines instead of a log pointer"
+  cat "${pull_tmp}/out"
+fi
+
+# Display mode: native docker bars when compose has --progress, installer bar otherwise, plain
+# without a terminal; JIC_PULL_PROGRESS forces one.
+if ( PATH="${pull_bin}:$PATH"; sudo() { "$@"; }; JIC_PULL_PROGRESS=auto
+     [[ "$(pull_progress_mode '')" == plain ]] &&
+     [[ "$(FAKE_COMPOSE_PROGRESS=1 pull_progress_mode /dev/tty)" == native ]] &&
+     [[ "$(pull_progress_mode /dev/tty)" == bar ]] &&
+     [[ "$(JIC_PULL_PROGRESS=bar; FAKE_COMPOSE_PROGRESS=1 pull_progress_mode /dev/tty)" == bar ]] ); then
+  pass "image pull mode: native bars with compose --progress, installer bar without, plain with no terminal; override honoured"
+else
+  fail "image pull mode: native bars with compose --progress, installer bar without, plain with no terminal; override honoured"
+fi
+
+# Condenser: a redraw stream becomes one line per status change, no escapes or glyphs.
+printf '\033[?25l[+] Pulling 0/1\n ⠋ admin [⣀] Pulling 0.1s\n   ⠋ a1b2c3d4e5f6 Downloading [=>  ]  1MB/9MB 0.1s\n\033[3A\033[0G[+] Pulling 0/1\n ⠙ admin [⣿] 5MB / 9MB Pulling 0.2s\n   ⠙ a1b2c3d4e5f6 Downloading [==> ]  5MB/9MB 0.2s\r   ⠙ a1b2c3d4e5f6 Downloading [===>]  8MB/9MB 0.3s\n\033[3A[+] Pulling 1/1\n ✔ admin Pulled 0.4s\n   ✔ a1b2c3d4e5f6 Pull complete 0.4s\nError response from daemon: x\nError response from daemon: x\n' > "${pull_tmp}/frames"
+expected_condensed=$'Pulling 0/1\nadmin Pulling 0.1s\na1b2c3d4e5f6 Downloading [=> ] 1MB/9MB 0.1s\nPulling 1/1\nadmin Pulled 0.4s\na1b2c3d4e5f6 Pull complete 0.4s\nError response from daemon: x'
+if [[ "$(pull_log_condense admin < "${pull_tmp}/frames")" == "$expected_condensed" ]]; then
+  pass "image pull log condenser: one line per image/layer status change; escapes, spinners and repeat frames dropped"
+else
+  fail "image pull log condenser: one line per image/layer status change; escapes, spinners and repeat frames dropped"
+  diff <(echo "$expected_condensed") <(pull_log_condense admin < "${pull_tmp}/frames")
+fi
+
+# Native bars (compose --progress tty): the redraw stream reaches the terminal device intact and
+# bypasses the run-log tee; the log gets the condensed status lines.
+pull_log="${pull_tmp}/native.log"
+pull_child "$pull_log" "jic_log_tty='${pull_tmp}/native.tty'; export FAKE_COMPOSE_PROGRESS=1; pull_management_images '$pull_compose'; echo AFTER-PULL"
+pull_rc=$?
+pull_tty="${pull_tmp}/native.tty"
+if [[ "$pull_rc" == 0 ]] && grep -q AFTER-PULL "${pull_tmp}/out" &&
+   [[ "$(grep -c -- '--progress tty -p project-nomad .* pull ' "$PULL_CALL_LOG")" == 5 ]] &&
+   grep -q $'\033\\[4A' "$pull_tty" && grep -Fq '✔ admin Pulled' "$pull_tty" &&
+   [[ "$(grep -c 'a1b2c3d4e5f6 Downloading \[==>' "$pull_tty")" == 15 ]] &&
+   grep -Fq 'Pulling admin image (1 of 5)...' "$pull_tty" && grep -Fq $'\033[1;32m#\033[0m admin image ready (1.9 GB, ' "$pull_tty" &&
+   ! grep -Eq 'a1b2c3d4e5f6|Pulled|image ready|Pulling admin' "${pull_tmp}/out"; then
+  pass "image pull (native): docker's bar frames reach the terminal device intact with an 'image ready' line per image; nothing goes through the tee"
+else
+  fail "image pull (native): docker's bar frames reach the terminal device intact with an 'image ready' line per image; nothing goes through the tee"
+  cat -A "$pull_tty" | head -20; cat "${pull_tmp}/out" "$PULL_CALL_LOG"
+fi
+if [[ "$(grep -c '^a1b2c3d4e5f6 Downloading ' "$pull_log")" == 5 ]] &&
+   [[ "$(grep -c '^a1b2c3d4e5f6 Extracting ' "$pull_log")" == 5 ]] &&
+   [[ "$(grep -c '^a1b2c3d4e5f6 Pull complete' "$pull_log")" == 5 ]] &&
+   grep -Eq '^admin Pulled 1\.0s$' "$pull_log" && grep -Fxq 'Pulling 1/1' "$pull_log" &&
+   grep -Fxq '# disk-collector image ready (1.9 GB, 0s)' "$pull_log" &&
+   [[ "$(grep -c '^---- docker compose pull .*, native display; ' "$pull_log")" == 5 ]] &&
+   ! grep -q $'\033' "$pull_log" && ! grep -q '⠙\|✔\|⣿' "$pull_log"; then
+  pass "image pull (native): log keeps one line per layer/image status change (no frames, escapes or glyphs)"
+else
+  fail "image pull (native): log keeps one line per layer/image status change (no frames, escapes or glyphs)"
+  cat "$pull_log"
+fi
+pull_log="${pull_tmp}/native-fail.log"
+pull_child "$pull_log" "jic_log_tty='${pull_tmp}/native-fail.tty'; export FAKE_COMPOSE_PROGRESS=1 FAKE_PULL_FAIL=redis; pull_management_images '$pull_compose'; echo CONTINUED"
+pull_rc=$?
+if [[ "$pull_rc" == 1 ]] && ! grep -q CONTINUED "${pull_tmp}/out" &&
+   grep -Fq $'\033[1;31m#\033[0m Failed to download the redis image (redis:7-alpine).' "${pull_tmp}/out" &&
+   grep -Fq "The raw docker error is in the install log: ${pull_log}" "${pull_tmp}/out" &&
+   ! grep -q 'RAW-ERROR' "${pull_tmp}/out" &&
+   grep -Fxq 'Error response from daemon: RAW-ERROR denied for redis' "$pull_log" &&
+   grep -q '^redis Error Head ' "$pull_log" &&
+   grep -Fxq -- '---- end of docker compose pull redis, exit code 18 ----' "$pull_log" &&
+   ! grep -q 'pull disk-collector' "$PULL_CALL_LOG"; then
+  pass "image pull (native) failure: short red message names the image, points at the log; raw docker error is in the log"
+else
+  fail "image pull (native) failure: short red message names the image, points at the log; raw docker error is in the log"
+  cat "${pull_tmp}/out" "$pull_log"
+fi
+
+# Installer-drawn bar (compose without --progress): one bar per image on the terminal device,
+# redrawn on a heartbeat while docker is silent, then cleared; raw lines only in the log.
+pull_log="${pull_tmp}/bar.log"
+pull_tty="${pull_tmp}/bar.tty"
+pull_child "$pull_log" "jic_log_tty='$pull_tty'; export FAKE_PULL_SLEEP=1.2 JIC_PULL_BAR_TICK=0.2; pull_management_images '$pull_compose'"
+pull_rc=$?
+if [[ "$pull_rc" == 0 ]] &&
+   grep -Fq $'\r\033[K#   admin [------------------------------]   0%' "$pull_tty" &&
+   grep -Fq '#   admin [###############---------------]  50%' "$pull_tty" &&
+   grep -Fq '#   admin [##############################] 100%' "$pull_tty" &&
+   [[ "$(grep -o 'admin \[###############---------------]  50%' "$pull_tty" | wc -l)" -ge 4 ]] &&
+   grep -Fq $'\r\033[K\033[1;32m#\033[0m admin image ready (1.9 GB, ' "$pull_tty" &&
+   ! grep -Eq 'RAW-LAYER|Pull complete|Pulling fs layer' "$pull_tty" &&
+   ! grep -Eq '\[###|image ready|RAW-LAYER' "${pull_tmp}/out"; then
+  pass "image pull (bar): one live bar per image on the terminal device (heartbeat redraws while docker is silent), then an 'image ready' line; no layer lines on screen"
+else
+  fail "image pull (bar): one live bar per image on the terminal device (heartbeat redraws while docker is silent), then an 'image ready' line; no layer lines on screen"
+  cat -A "$pull_tty" | head -8; cat "${pull_tmp}/out"
+fi
+if [[ "$(grep -c 'RAW-LAYER' "$pull_log")" == 5 ]] && [[ "$(grep -c '^ a1b2c3d4e5f6 Pulling fs layer$' "$pull_log")" == 5 ]] &&
+   [[ "$(grep -c '^---- docker compose pull .*, bar display; ' "$pull_log")" == 5 ]] &&
+   grep -Eq '^# redis image ready \(1\.9 GB, [0-9]+s\)$' "$pull_log" && ! grep -Fq '[###' "$pull_log"; then
+  pass "image pull (bar): the log keeps docker's full raw pull output, without the bar"
+else
+  fail "image pull (bar): the log keeps docker's full raw pull output, without the bar"
+  cat "$pull_log"
+fi
+pull_log="${pull_tmp}/bar-fail.log"
+pull_child "$pull_log" "jic_log_tty='${pull_tmp}/bar-fail.tty'; export FAKE_PULL_FAIL=admin; pull_management_images '$pull_compose'; echo CONTINUED"
+if [[ "$?" == 1 ]] && grep -Fq "Failed to download the admin image (ghcr.io/iamernie/justincase:main)." "${pull_tmp}/out" &&
+   grep -Fq "The raw docker error is in the install log: ${pull_log}" "${pull_tmp}/out" &&
+   grep -q 'RAW-ERROR denied for admin' "$pull_log" && ! grep -q 'RAW-ERROR' "${pull_tmp}/out" "${pull_tmp}/bar-fail.tty"; then
+  pass "image pull (bar) failure: short red message and log pointer; raw error only in the log"
+else
+  fail "image pull (bar) failure: short red message and log pointer; raw error only in the log"
+  cat "${pull_tmp}/out" "$pull_log"
+fi
+pull_log="${pull_tmp}/beat.log"
+pull_child "$pull_log" "jic_log_tty=''; export FAKE_PULL_SLEEP=1.2 JIC_PULL_TICK=0.2 JIC_PULL_HEARTBEAT_SECS=0; pull_management_images '$pull_compose'"
+if grep -Eq '^#   still pulling admin\.\.\. [0-9]+s elapsed, 1/2 layers$' "${pull_tmp}/out" &&
+   ! grep -q $'\r' "${pull_tmp}/out" && grep -Fxq '# All 5 container images downloaded.' "$pull_log"; then
+  pass "image pull: without a terminal device, plain 'still pulling' heartbeat lines are printed instead"
+else
+  fail "image pull: without a terminal device, plain 'still pulling' heartbeat lines are printed instead"
+  cat -A "${pull_tmp}/out" | head -20
+fi
+
+start_body="$(sed -n '/^start_management_containers() {/,/^}/p' "$INSTALLER")"
+if grep -q '^  pull_management_images "${NOMAD_DIR}/compose.yml"$' <<< "$start_body" &&
+   grep -q 'compose.yml" up -d --quiet-pull; then' <<< "$start_body" &&
+   [[ "$(grep -n 'pull_management_images' <<< "$start_body" | cut -d: -f1)" -lt "$(grep -n ' up -d' <<< "$start_body" | cut -d: -f1)" ]] &&
+   [[ "$(grep -vE '^[[:space:]]*#|echo ' "$INSTALLER" | sed '/^pull_management_images() {/,/^}/d' | grep -cE 'docker (compose .* )?pull |docker pull')" == 0 ]] &&
+   [[ "$(sed -n '/^pull_management_images() {/,/^}/p' "$INSTALLER" | grep -cE 'docker compose .* pull "\$svc"')" == 3 ]]; then
+  pass "image pull runs before 'up -d' (quiet re-check); it is the installer's only docker pull"
+else
+  fail "image pull runs before 'up -d' (quiet re-check); it is the installer's only docker pull"
+fi
+rm -rf "$pull_tmp"
+
 rm -f /tmp/nomad-preflight-test.out /tmp/nomad-preflight-main-test.out "$edge_compose"
 rm -rf "$log_tmp"
 
