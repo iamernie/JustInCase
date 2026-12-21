@@ -14,6 +14,9 @@ import { AppAutoUpdateJob } from '#jobs/app_auto_update_job'
 import { ContentAutoUpdateJob } from '#jobs/content_auto_update_job'
 import { DownloadDrugDataJob } from '#jobs/download_drug_data_job'
 import { IngestDrugDataJob } from '#jobs/ingest_drug_data_job'
+import { SyncVaultTickJob } from '#jobs/sync_vault_tick_job'
+import { SyncVaultRunJob } from '#jobs/sync_vault_run_job'
+import { SyncVaultPruneJob } from '#jobs/sync_vault_prune_job'
 import { stallOptionsForQueue, type StallOptions } from '../../app/utils/queue_stall_options.js'
 
 export default class QueueWork extends BaseCommand {
@@ -49,6 +52,12 @@ export default class QueueWork extends BaseCommand {
     const queuesToProcess = this.all ? Array.from(allQueues.values()) : [this.queue]
 
     this.logger.info(`Starting workers for queues: ${queuesToProcess.join(', ')}`)
+
+    // Sync Vault: remove leftover rclone containers and mark their runs interrupted
+    // before this process takes any run. Never throws (logs instead).
+    if (queuesToProcess.includes(SyncVaultRunJob.queue)) {
+      await SyncVaultRunJob.recoverOnBoot()
+    }
 
     const workers: Worker[] = []
 
@@ -166,6 +175,8 @@ export default class QueueWork extends BaseCommand {
     await AutoUpdateJob.schedule()
     await AppAutoUpdateJob.schedule()
     await ContentAutoUpdateJob.schedule()
+    await SyncVaultTickJob.schedule()
+    await SyncVaultPruneJob.schedule()
 
     // Safety net: log unhandled rejections instead of crashing the worker process.
     // Individual job errors are already caught by BullMQ; this catches anything that
@@ -201,6 +212,9 @@ export default class QueueWork extends BaseCommand {
     handlers.set(ContentAutoUpdateJob.key, new ContentAutoUpdateJob())
     handlers.set(DownloadDrugDataJob.key, new DownloadDrugDataJob())
     handlers.set(IngestDrugDataJob.key, new IngestDrugDataJob())
+    handlers.set(SyncVaultTickJob.key, new SyncVaultTickJob())
+    handlers.set(SyncVaultRunJob.key, new SyncVaultRunJob())
+    handlers.set(SyncVaultPruneJob.key, new SyncVaultPruneJob())
 
     queues.set(RunDownloadJob.key, RunDownloadJob.queue)
     queues.set(RunExtractPmtilesJob.key, RunExtractPmtilesJob.queue)
@@ -214,6 +228,9 @@ export default class QueueWork extends BaseCommand {
     queues.set(ContentAutoUpdateJob.key, ContentAutoUpdateJob.queue)
     queues.set(DownloadDrugDataJob.key, DownloadDrugDataJob.queue)
     queues.set(IngestDrugDataJob.key, IngestDrugDataJob.queue)
+    queues.set(SyncVaultTickJob.key, SyncVaultTickJob.queue)
+    queues.set(SyncVaultRunJob.key, SyncVaultRunJob.queue)
+    queues.set(SyncVaultPruneJob.key, SyncVaultPruneJob.queue)
 
     return [handlers, queues]
   }
@@ -252,6 +269,8 @@ export default class QueueWork extends BaseCommand {
       // Drug ingest: one heavy stream at a time — unzipping + parsing ~150 MB
       // of JSON into batched DB inserts; serial keeps memory bounded.
       [IngestDrugDataJob.queue]: 1,
+      // Sync Vault: one rclone sync at a time (disk, network and the Pi's memory).
+      [SyncVaultRunJob.queue]: 1,
       default: 3,
     }
 
