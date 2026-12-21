@@ -9,6 +9,7 @@ export const SERVICE_NAMES = {
   // Supply Depot — curated catalog (ports 8400–8499)
   STIRLING_PDF: 'justincase_stirling_pdf',
   FILEBROWSER: 'justincase_filebrowser',
+  FILEBROWSER_QUANTUM: 'justincase_filebrowser_quantum',
   CALIBREWEB: 'justincase_calibreweb',
   IT_TOOLS: 'justincase_it_tools',
   EXCALIDRAW: 'justincase_excalidraw',

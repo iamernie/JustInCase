@@ -247,52 +247,53 @@ export default class ServiceSeeder extends BaseSeeder {
       depends_on: null,
     },
     {
-      service_name: SERVICE_NAMES.FILEBROWSER,
+      service_name: SERVICE_NAMES.FILEBROWSER_QUANTUM,
       friendly_name: 'File Browser',
-      powered_by: 'FileBrowser',
+      powered_by: 'FileBrowser Quantum',
       display_order: 21,
-      description: 'Web-based file manager — browse, upload, download, and organize files on your device',
+      description: 'Web-based file manager: browse, upload, download, preview and organize the files on your device',
       icon: 'IconFolderOpen',
-      container_image: 'filebrowser/filebrowser:v2',
-      source_repo: 'https://github.com/filebrowser/filebrowser',
-      // Browsable root is storage/filebrowser/files (persistent, so files created at the top level
-      // survive updates), with the user-facing content folders mounted in beneath it. We deliberately
-      // do NOT mount the sensitive/app-internal folders (vaultwarden, ollama, qdrant, logs, other
-      // apps' config + *.db). They simply aren't present in the container, so they can't be browsed,
-      // downloaded, or deleted — this is the guardrail. FileBrowser's own rules feature would need a
-      // wrapper script / imported config shipped into the container, which the catalog model doesn't
-      // support, so mount selection is how we scope visibility. To expose another content folder,
-      // add a `${STORAGE}/<folder>:/srv/<folder>` bind here.
-      // The DB lives in storage/filebrowser/db (mounted at /db, a SIBLING of the root, not under it)
-      // so FileBrowser's own .filebrowser.db never shows up in the user's file listing. User: root so
-      // it can read/write folders owned by other UIDs.
-      container_command: '--root /srv --database /db/.filebrowser.db',
+      // The original File Browser (filebrowser/filebrowser) was archived 2026-09-01 (no more
+      // releases or security fixes), so the depot ships its community successor, FileBrowser
+      // Quantum. :stable is published for arm64 and amd64 (Pi 4 included); :stable-slim drops
+      // media/office preview, so we use the full image.
+      container_image: 'ghcr.io/gtsteffaniak/filebrowser:stable',
+      source_repo: 'https://github.com/gtsteffaniak/filebrowser',
+      // Browsable source root is storage/filebrowser/files mounted at /folder (the SAME folder the
+      // old File Browser used, so a device that swaps apps keeps its files), with the user-facing
+      // content folders mounted in beneath it. We deliberately do NOT mount the sensitive/app-internal
+      // folders (vaultwarden, ollama, qdrant, logs, other apps' config + *.db). They simply aren't
+      // present in the container, so they can't be browsed, downloaded, or deleted — this is the
+      // guardrail; mount selection is how we scope visibility. To expose another content folder,
+      // add a `${STORAGE}/<folder>:/folder/<folder>` bind here.
+      // Quantum's own database and config.yaml live in storage/filebrowser/quantum-data (mounted at
+      // /home/filebrowser/data, outside the source root) so they never show up in the file listing.
+      // User: root because the image otherwise runs as uid 1001 and the content folders are owned
+      // by other UIDs (ZIM and maps use 197608) and must stay readable/writable.
+      // The image needs no arguments; it serves on port 80 and has a built-in healthcheck for it.
+      container_command: null,
       container_config: JSON.stringify({
         HostConfig: {
           RestartPolicy: { Name: 'unless-stopped' },
           PortBindings: { '80/tcp': [{ HostPort: '8410' }] },
           Binds: [
-            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/filebrowser/files:/srv`,
-            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/filebrowser/db:/db`,
-            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/books:/srv/books`,
-            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/maps:/srv/maps`,
-            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/media:/srv/media`,
-            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/kb_uploads:/srv/kb_uploads`,
-            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/zim:/srv/zim`,
+            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/filebrowser/files:/folder`,
+            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/filebrowser/quantum-data:/home/filebrowser/data`,
+            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/books:/folder/books`,
+            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/maps:/folder/maps`,
+            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/media:/folder/media`,
+            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/kb_uploads:/folder/kb_uploads`,
+            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/zim:/folder/zim`,
           ],
         },
         ExposedPorts: { '80/tcp': {} },
-        // Without an initial password FileBrowser generates a random one and prints it only to
-        // the container logs, which a non-technical user can't reach. Seed a known admin/nomad
-        // login on first run instead (only applies when the DB doesn't exist yet); the docs tell
-        // users to change it. FB_NOAUTH / --noauth don't work on this image (v2.63.x), so a login
-        // stays, which is the safer default anyway for a read/write/delete file manager.
-        // NOTE: FB_PASSWORD must be a bcrypt hash, not plaintext. The value below is the hash of
-        // "nomad" (generated via `filebrowser hash nomad`). Login is admin / nomad.
-        Env: [
-          'FB_USERNAME=admin',
-          'FB_PASSWORD=$2a$10$Dvu3XTiLxvPTzvdOKu6y6.AmadN6Zt0ddLwK.8MQ.RCIQWunWBQXa',
-        ],
+        // Without auth.adminPassword or FILEBROWSER_ADMIN_PASSWORD, Quantum generates a random
+        // admin password and prints it once to the container logs ("initial admin password"),
+        // which a non-technical user can't reach. Seed a known admin/justincase login through
+        // FILEBROWSER_ADMIN_PASSWORD instead (plaintext, unlike the old FB_PASSWORD bcrypt hash);
+        // the docs tell users to change it. A login stays, which is the safer default anyway for a
+        // read/write/delete file manager.
+        Env: ['FILEBROWSER_ADMIN_PASSWORD=justincase'],
         User: 'root'
       }),
       ui_location: '8410',

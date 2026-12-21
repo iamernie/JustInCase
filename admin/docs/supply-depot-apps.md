@@ -66,11 +66,15 @@ The first time you sign in after that, use username `admin` and password `stirli
 
 ## File Browser {% #file-browser %}
 
-A web-based file manager for your JustInCase. Browse folders, upload and download files, create folders, rename, move, and delete, all from your browser with nothing to install on your computer. It's a handy way to move files on and off the device or tidy things up without dropping into a command line.
+A web-based file manager for your JustInCase. Browse folders, upload and download files, preview them, create folders, rename, move, and delete, all from your browser with nothing to install on your computer. It's a handy way to move files on and off the device or tidy things up without dropping into a command line.
 
-**Official site:** [filebrowser.org](https://filebrowser.org) · **Source:** [github.com/filebrowser/filebrowser](https://github.com/filebrowser/filebrowser)
+File Browser is powered by FileBrowser Quantum, the maintained successor to the original File Browser project, which was retired in September 2026 and no longer gets updates or security fixes. It runs on the Raspberry Pi 4 (there's a 64-bit ARM build) as well as on regular PCs.
 
-**First time you open it:** You'll get a login screen. Sign in with username `admin` and password `nomad`. **Change that password right away.** It's the same default on every JustInCase, so until you change it, anyone on your network who knows it could get in. Click the settings gear, open your profile settings, and set a new password.
+**Official site:** [filebrowserquantum.com](https://filebrowserquantum.com) · **Source:** [github.com/gtsteffaniak/filebrowser](https://github.com/gtsteffaniak/filebrowser)
+
+**First time you open it:** You'll get a login screen. Sign in with username `admin` and password `justincase`. **Change that password right after your first login.** It's the same default on every JustInCase, so until you change it, anyone on your network who knows it could get in. Open the settings in the File Browser interface, go to your user profile, and set a new password.
+
+**Coming from the old File Browser?** If your JustInCase still has the old File Browser installed, uninstall it from the Supply Depot first. Both use the same address (port 8410), so they can't run side by side. Your files carry over: the new File Browser opens the same `storage/filebrowser/files` folder the old one used.
 
 Unlike most of the apps here, File Browser keeps its login on purpose. It can rename and delete real files on your JustInCase, so a password is the right call even on your own network.
 
