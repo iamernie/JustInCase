@@ -1,7 +1,5 @@
+# JustInCase: dependency updates come from upstream (Crosstalk-Solutions/project-nomad) merges,
+# not from independent bumps on this personal fork. This stub keeps Dependabot version updates off;
+# upstream's real config remains available on the upstream remote for future merges.
 version: 2
-updates:
-  - package-ecosystem: "npm"
-    directory: "/admin"
-    schedule:
-      interval: "weekly"
-    target-branch: "rc"
+updates: []
