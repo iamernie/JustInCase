@@ -56,7 +56,7 @@ assert_failure_with() {
   fi
 }
 
-if ! grep -Fq '[[ "${BASH_SOURCE[0]}" == "$0" ]]' "$INSTALLER"; then
+if ! grep -Fq '[ "${BASH_SOURCE:-$0}" = "$0" ]' "$INSTALLER"; then
   fail "installer can be sourced without running main"
   exit 1
 fi
@@ -153,6 +153,79 @@ else
   fail "installation reuses the preflighted compose file"
 fi
 
+drive_line=$(grep -n '^[[:space:]]*setup_data_drive$' "$INSTALLER" | tail -n 1 | cut -d: -f1)
+if [[ -n "$drive_line" && "$drive_line" -gt "$preflight_line" && "$drive_line" -lt "$create_line" ]]; then
+  pass "data-drive setup runs after preflight and before the install directory (and image pull)"
+else
+  fail "data-drive setup runs after preflight and before the install directory (and image pull)"
+fi
+
+# JustInCase data drive: candidate detection from lsblk -P output.
+lsblk() {
+  cat <<'LSBLK'
+NAME="/dev/mmcblk0" TYPE="disk" FSTYPE="" SIZE="31914983424" MOUNTPOINT="" PKNAME="" LABEL="" MODEL=""
+NAME="/dev/mmcblk0p1" TYPE="part" FSTYPE="vfat" SIZE="536870912" MOUNTPOINT="/boot/firmware" PKNAME="/dev/mmcblk0" LABEL="bootfs" MODEL=""
+NAME="/dev/mmcblk0p2" TYPE="part" FSTYPE="ext4" SIZE="31373883392" MOUNTPOINT="/" PKNAME="/dev/mmcblk0" LABEL="rootfs" MODEL=""
+NAME="/dev/sda" TYPE="disk" FSTYPE="" SIZE="500107862016" MOUNTPOINT="" PKNAME="" LABEL="" MODEL="Samsung\x20SSD"
+NAME="/dev/sda1" TYPE="part" FSTYPE="ext4" SIZE="500106813440" MOUNTPOINT="" PKNAME="/dev/sda" LABEL="data" MODEL=""
+NAME="/dev/sdb" TYPE="disk" FSTYPE="" SIZE="256060514304" MOUNTPOINT="" PKNAME="" LABEL="" MODEL="Blank"
+NAME="/dev/sdc" TYPE="disk" FSTYPE="" SIZE="128035676160" MOUNTPOINT="" PKNAME="" LABEL="" MODEL="Win"
+NAME="/dev/sdc1" TYPE="part" FSTYPE="vfat" SIZE="104857600" MOUNTPOINT="" PKNAME="/dev/sdc" LABEL="EFI" MODEL=""
+NAME="/dev/sdc2" TYPE="part" FSTYPE="swap" SIZE="8589934592" MOUNTPOINT="" PKNAME="/dev/sdc" LABEL="" MODEL=""
+NAME="/dev/sdc3" TYPE="part" FSTYPE="ntfs" SIZE="100000000000" MOUNTPOINT="/media/win" PKNAME="/dev/sdc" LABEL="" MODEL=""
+NAME="/dev/zram0" TYPE="disk" FSTYPE="" SIZE="8589934592" MOUNTPOINT="[SWAP]" PKNAME="" LABEL="" MODEL=""
+NAME="/dev/sdd" TYPE="disk" FSTYPE="" SIZE="0" MOUNTPOINT="" PKNAME="" LABEL="" MODEL="Card\x20Reader"
+LSBLK
+}
+mapfile -t drive_candidates < <(list_data_drive_candidates /dev/mmcblk0)
+expected_candidates=$'/dev/sda1|part|ext4|500106813440|data|Samsung SSD\n/dev/sdb|disk||256060514304||Blank'
+if [[ "$(printf '%s\n' "${drive_candidates[@]}")" == "$expected_candidates" ]]; then
+  pass "offers only unmounted, non-root, non-swap drives of usable size"
+else
+  fail "offers only unmounted, non-root, non-swap drives of usable size"
+  printf '  got: %s\n' "${drive_candidates[@]}"
+fi
+mapfile -t drive_candidates < <(list_data_drive_candidates /dev/sda)
+if [[ "$(printf '%s\n' "${drive_candidates[@]}")" != *"/dev/sda1"* ]]; then
+  pass "never offers the root disk"
+else
+  fail "never offers the root disk"
+fi
+unset -f lsblk
+
+# JustInCase data drive: fstab idempotence lookups.
+fstab_fixture=$(mktemp)
+printf '%s\n' '# UUID=commented /mnt/nope ext4 defaults 0 2' \
+  'UUID=1234-ABCD /mnt/old ext4 defaults 0 2' \
+  'UUID="q-w" /mnt/q xfs defaults 0 0' > "$fstab_fixture"
+if ( FSTAB_FILE="$fstab_fixture"
+     [[ "$(fstab_mountpoint_for_uuid 1234-ABCD)" == /mnt/old ]] &&
+     [[ "$(fstab_mountpoint_for_uuid q-w)" == /mnt/q ]] &&
+     [[ -z "$(fstab_mountpoint_for_uuid commented)" ]] &&
+     [[ "$(fstab_source_for_mountpoint /mnt/q)" == 'UUID="q-w"' ]] &&
+     [[ -z "$(fstab_source_for_mountpoint /mnt/missing)" ]] ); then
+  pass "finds existing fstab entries by UUID and mount point, ignoring comments"
+else
+  fail "finds existing fstab entries by UUID and mount point, ignoring comments"
+fi
+
+# JustInCase data drive: daemon.json merge keeps existing settings.
+daemon_fixture=$(mktemp)
+printf '{"log-driver": "json-file"}\n' > "$daemon_fixture"
+if command -v python3 >/dev/null 2>&1; then
+  if ( sudo() { "$@"; }
+       DOCKER_DAEMON_JSON="$daemon_fixture"
+       write_docker_daemon_json /mnt/justincase-data/docker &&
+       write_docker_daemon_json /mnt/justincase-data/docker ) &&
+     python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); sys.exit(0 if c == {"log-driver":"json-file","data-root":"/mnt/justincase-data/docker","features":{"containerd-snapshotter":False}} else 1)' "$daemon_fixture"; then
+    pass "daemon.json gets data-root merged in, idempotently, keeping other keys"
+  else
+    fail "daemon.json gets data-root merged in, idempotently, keeping other keys"
+    cat "$daemon_fixture"
+  fi
+fi
+rm -f "$fstab_fixture" "$daemon_fixture"
+
 side_effect_dir=$(mktemp -d)
 rmdir "$side_effect_dir"
 (
@@ -168,9 +241,7 @@ rmdir "$side_effect_dir"
   accept_terms() { :; }
   ensure_docker_installed() { :; }
   check_docker_compose() { :; }
-  setup_nvidia_container_toolkit() { :; }
   get_local_ip() { :; }
-  curl() { cp "$COMPOSE_FILE" "${@: -1}"; }
   mount_propagation_for_path() { printf '%s\n' private; }
   is_port_in_use() { return 1; }
   main

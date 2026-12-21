@@ -28,7 +28,7 @@ GREEN='\033[1;32m' # Light Green.
 #                                                                                                                                                                                                 #
 ###################################################################################################################################################################################################
 
-WHIPTAIL_TITLE="Project NOMAD Installation"
+WHIPTAIL_TITLE="JustInCase (Project NOMAD) Installation"
 NOMAD_DIR="/opt/project-nomad"
 # JustInCase: the repo is private, so the install/ directory ships alongside this script and the
 # compose file + helper scripts are copied from it instead of downloaded from raw URLs.
@@ -41,6 +41,16 @@ script_option_debug='true'
 accepted_terms='false'
 local_ip_address=''
 preflight_compose_file=''
+# JustInCase: optional data drive (USB SSD) that holds /opt/project-nomad + Docker's data-root.
+data_mount_point='/mnt/justincase-data'
+DATA_DRIVE_MIN_BYTES=$((4 * 1024 * 1024 * 1024))
+FSTAB_FILE='/etc/fstab'
+DOCKER_DAEMON_JSON='/etc/docker/daemon.json'
+DOCKER_DATA_DRIVE_DROPIN='/etc/systemd/system/docker.service.d/justincase-data-drive.conf'
+data_drive_dev=''
+data_drive_type=''
+data_drive_fstype=''
+data_drive_desc=''
 
 ###################################################################################################################################################################################################
 #                                                                                                                                                                                                 #
@@ -71,6 +81,7 @@ banner() {
 NOMAD_ART
   echo -e "${RESET}"
   echo -e "${WHITE_R}                 Offline knowledge and education server${RESET}\n"
+  echo -e "${WHITE_R}          JustInCase edition: Raspberry Pi 4 (arm64), no AI Assistant${RESET}\n"
   echo -e "${GREEN}#########################################################################${RESET}\n"
 }
 
@@ -143,15 +154,15 @@ ensure_dependencies_installed() {
     missing_deps+=("curl")
   fi
 
-  # Check for gpg (required for NVIDIA container toolkit keyring)
+  # Check for gpg (upstream needed it for the NVIDIA keyring; JustInCase keeps it to stay close to upstream)
   if ! command -v gpg &> /dev/null; then
     missing_deps+=("gpg")
   fi
 
-  # Check for whiptail (used for dialogs, though not currently active)
-  # if ! command -v whiptail &> /dev/null; then
-  #   missing_deps+=("whiptail")
-  # fi
+  # Check for whiptail (JustInCase: used by the data-drive dialogs)
+  if ! command -v whiptail &> /dev/null; then
+    missing_deps+=("whiptail")
+  fi
 
   if [[ ${#missing_deps[@]} -gt 0 ]]; then
     echo -e "${YELLOW}#${RESET} Installing required dependencies: ${missing_deps[*]}...\\n"
@@ -219,11 +230,14 @@ ensure_docker_installed() {
     # # Install Docker packages
     # sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
-    # Download the Docker convenience script
-    curl -fsSL https://get.docker.com -o get-docker.sh
+    # Download the Docker convenience script (JustInCase: to a temp file, not into the repo checkout)
+    local get_docker_script
+    get_docker_script="$(mktemp)"
+    curl -fsSL https://get.docker.com -o "$get_docker_script"
 
     # Run the Docker installation script
-    sudo sh get-docker.sh
+    sudo sh "$get_docker_script"
+    rm -f "$get_docker_script"
 
     # Check if Docker was installed successfully
     if ! command -v docker &> /dev/null; then
@@ -320,7 +334,7 @@ download_management_compose_file() {
   local compose_file_path="${NOMAD_DIR}/compose.yml"
   local source_file="${1:-}"
 
-  echo -e "${YELLOW}#${RESET} Downloading docker-compose file for management...\\n"
+  echo -e "${YELLOW}#${RESET} Copying docker-compose file for management...\\n"
   if [[ -n "$source_file" ]]; then
     # Redirection rather than cp so the file keeps the umask-derived mode that
     # the bundled-copy path below produces; cp would copy the temp file's 0600 instead.
@@ -332,7 +346,7 @@ download_management_compose_file() {
     echo -e "${RED}#${RESET} Failed to copy the bundled docker compose file from ${MANAGEMENT_COMPOSE_FILE_SRC}."
     exit 1
   fi
-  echo -e "${GREEN}#${RESET} Docker compose file downloaded successfully to $compose_file_path.\\n"
+  echo -e "${GREEN}#${RESET} Docker compose file copied successfully to $compose_file_path.\\n"
 
   local app_key=$(generateRandomPass)
   local db_root_password=$(generateRandomPass)
@@ -364,7 +378,7 @@ download_helper_scripts() {
   local stop_script_path="${NOMAD_DIR}/stop_nomad.sh"
   local update_script_path="${NOMAD_DIR}/update_nomad.sh"
 
-  echo -e "${YELLOW}#${RESET} Downloading helper scripts...\\n"
+  echo -e "${YELLOW}#${RESET} Copying helper scripts...\\n"
   if ! cp "$START_SCRIPT_SRC" "$start_script_path"; then
     echo -e "${RED}#${RESET} Failed to copy the bundled start script from ${START_SCRIPT_SRC}."
     exit 1
@@ -383,13 +397,14 @@ download_helper_scripts() {
   fi
   chmod +x "$update_script_path"
 
-  echo -e "${GREEN}#${RESET} Helper scripts downloaded successfully to $start_script_path, $stop_script_path, and $update_script_path.\\n"
+  echo -e "${GREEN}#${RESET} Helper scripts copied successfully to $start_script_path, $stop_script_path, and $update_script_path.\\n"
 }
 
 start_management_containers() {
   echo -e "${YELLOW}#${RESET} Starting management containers using docker compose...\\n"
   if ! sudo docker compose -p project-nomad -f "${NOMAD_DIR}/compose.yml" up -d; then
     echo -e "${RED}#${RESET} Failed to start management containers. Please check the logs and try again."
+    echo -e "${YELLOW}#${RESET} If the error is 'denied' or 'unauthorized' pulling ghcr.io/iamernie/justincase, make the GHCR packages public or run 'sudo docker login ghcr.io' first."
     exit 1
   fi
   echo -e "${GREEN}#${RESET} Management containers started successfully.\\n"
@@ -516,12 +531,416 @@ cleanup_preflight_compose_file() {
   fi
 }
 
+###################################################################################################
+# JustInCase: data drive. Offers an unmounted extra drive (e.g. the USB SSD) and, if accepted,
+# mounts it at $data_mount_point (fstab by UUID), bind-mounts ${data_mount_point}/project-nomad
+# onto $NOMAD_DIR and points Docker's data-root at ${data_mount_point}/docker, so MySQL, Redis,
+# content, logs, images and container layers all live on the drive instead of the SD card.
+# Runs after the host preflight and before the first image pull. Never formats without a
+# typed confirmation.
+###################################################################################################
+
+# Prints the whole-disk device (e.g. /dev/mmcblk0) backing PATH, walking up to the nearest
+# existing directory. Falls back to the raw mount source when it is not a block device.
+disk_of_path() {
+  local path="$1" majmin disk
+  while [[ ! -e "$path" && "$path" != "/" ]]; do path="$(dirname "$path")"; done
+  majmin="$(findmnt -no MAJ:MIN --target "$path" 2>/dev/null | head -n 1)"
+  majmin="${majmin//[[:space:]]/}"
+  disk="$(lsblk -rnpo NAME,MAJ:MIN,PKNAME 2>/dev/null | awk -v m="$majmin" '$2 == m { print ($3 != "" ? $3 : $1); exit }')"
+  if [[ -z "$disk" ]]; then
+    disk="$(findmnt -no SOURCE --target "$path" 2>/dev/null | head -n 1)"
+    disk="${disk%%\[*}"
+  fi
+  printf '%s\n' "$disk"
+}
+
+get_docker_root_dir() {
+  local dir
+  dir="$(sudo docker info -f '{{.DockerRootDir}}' 2>/dev/null)"
+  printf '%s\n' "${dir:-/var/lib/docker}"
+}
+
+# Extracts KEY from one line of `lsblk -P` output, decoding lsblk's \xHH escapes.
+lsblk_value() {
+  local re="(^|[[:space:]])$2=\"([^\"]*)\""
+  if [[ "$1" =~ $re ]]; then printf '%b' "${BASH_REMATCH[2]}"; fi
+}
+
+# Prints "device|type|fstype|size_bytes|label|model" for every device that could hold NOMAD data:
+# an unmounted partition (or partition-less disk) of at least DATA_DRIVE_MIN_BYTES that is not on
+# ROOT_DISK, not swap/zram/loop/eMMC-boot and not an LVM/RAID/LUKS/ZFS member.
+list_data_drive_candidates() {
+  local root_disk="$1" line name type fstype size mountpoint pkname label model
+  local -a lines=()
+  local -A disk_model=() has_parts=() skip_disk=()
+
+  mapfile -t lines < <(lsblk -bPnpo NAME,TYPE,FSTYPE,SIZE,MOUNTPOINT,PKNAME,LABEL,MODEL 2>/dev/null)
+  for line in "${lines[@]}"; do
+    name="$(lsblk_value "$line" NAME)"
+    type="$(lsblk_value "$line" TYPE)"
+    pkname="$(lsblk_value "$line" PKNAME)"
+    if [[ "$type" == "disk" ]]; then
+      disk_model["$name"]="$(lsblk_value "$line" MODEL)"
+      case "$name" in /dev/zram*|/dev/ram*|/dev/loop*|/dev/mmcblk*boot*) skip_disk["$name"]=1 ;; esac
+      [[ "$name" == "$root_disk" ]] && skip_disk["$name"]=1
+    elif [[ "$type" == "part" && -n "$pkname" ]]; then
+      has_parts["$pkname"]=1
+    fi
+  done
+
+  for line in "${lines[@]}"; do
+    name="$(lsblk_value "$line" NAME)"
+    type="$(lsblk_value "$line" TYPE)"
+    fstype="$(lsblk_value "$line" FSTYPE)"
+    size="$(lsblk_value "$line" SIZE)"
+    mountpoint="$(lsblk_value "$line" MOUNTPOINT)"
+    pkname="$(lsblk_value "$line" PKNAME)"
+    label="$(lsblk_value "$line" LABEL)"
+    case "$type" in
+      disk)
+        [[ -n "${skip_disk[$name]:-}" || -n "${has_parts[$name]:-}" ]] && continue
+        model="${disk_model[$name]:-}"
+        ;;
+      part)
+        [[ -z "$pkname" || -z "${disk_model[$pkname]+x}" || -n "${skip_disk[$pkname]:-}" ]] && continue
+        model="${disk_model[$pkname]:-}"
+        ;;
+      *) continue ;;
+    esac
+    [[ -n "$mountpoint" ]] && continue
+    case "$fstype" in swap|LVM2_member|linux_raid_member|crypto_LUKS|zfs_member|iso9660|udf|squashfs) continue ;; esac
+    [[ "$size" =~ ^[0-9]+$ ]] && (( size >= DATA_DRIVE_MIN_BYTES )) || continue
+    printf '%s|%s|%s|%s|%s|%s\n' "$name" "$type" "$fstype" "$size" "${label//|//}" "${model//|//}"
+  done
+}
+
+describe_data_drive() {
+  local type="$1" fstype="$2" size="$3" label="$4" model="$5" human
+  human="$(numfmt --to=iec "$size" 2>/dev/null || printf '%s bytes' "$size")"
+  printf '%s, %s' "$human" "${fstype:-no filesystem}"
+  [[ "$type" == "disk" ]] && printf ', whole disk'
+  [[ -n "$label" ]] && printf ', label "%s"' "$label"
+  [[ -n "$model" ]] && printf ', %s' "$model"
+  printf '\n'
+}
+
+# Lists the candidates and lets the user pick one. Sets data_drive_*; returns 1 if none/skipped.
+choose_data_drive() {
+  local root_disk="$1" c dev type fstype size label model desc choice
+  local -a candidates=() menu_items=()
+
+  mapfile -t candidates < <(list_data_drive_candidates "$root_disk")
+  if (( ${#candidates[@]} == 0 )); then
+    echo -e "${YELLOW}#${RESET} No unmounted additional drives found (the boot drive ${root_disk} is never offered).\\n"
+    return 1
+  fi
+
+  for c in "${candidates[@]}"; do
+    IFS='|' read -r dev type fstype size label model <<< "$c"
+    desc="$(describe_data_drive "$type" "$fstype" "$size" "$label" "$model")"
+    menu_items+=("$dev" "$desc")
+    echo -e "${YELLOW}#${RESET} Found unmounted drive: ${dev} (${desc})"
+  done
+  echo ""
+
+  if (( ${#candidates[@]} == 1 )); then
+    if ! whiptail --title "$WHIPTAIL_TITLE" --yesno "Found an unmounted drive:\n\n  ${menu_items[0]}  (${menu_items[1]})\n\nMount it?\n\n(Next you'll be asked whether to keep all NOMAD data and containers on it, which saves the SD card from constant writes.)" 16 78; then
+      return 1
+    fi
+    choice="${menu_items[0]}"
+  else
+    if ! choice="$(whiptail --title "$WHIPTAIL_TITLE" --menu "Found ${#candidates[@]} unmounted drives. Pick one to mount, or Skip.\n\n(Next you'll be asked whether to keep all NOMAD data and containers on it.)" 20 78 8 "${menu_items[@]}" "skip" "Don't mount anything (keep everything on the SD card)" 3>&1 1>&2 2>&3)"; then
+      return 1
+    fi
+    [[ "$choice" == "skip" ]] && return 1
+  fi
+
+  for c in "${candidates[@]}"; do
+    IFS='|' read -r dev type fstype size label model <<< "$c"
+    if [[ "$dev" == "$choice" ]]; then
+      data_drive_dev="$dev"
+      data_drive_type="$type"
+      data_drive_fstype="$fstype"
+      data_drive_desc="$(describe_data_drive "$type" "$fstype" "$size" "$label" "$model")"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Two-step confirmation (default-No warning, then type the device name). Returns 0 only on an exact match.
+confirm_data_drive_format() {
+  local dev="$1" type="$2" fstype="$3" reason scope typed
+  if [[ -z "$fstype" ]]; then
+    reason="it has no filesystem"
+  else
+    reason="its '${fstype}' filesystem can't hold Linux permissions or Docker layers"
+  fi
+  scope="${dev}"
+  [[ "$type" == "disk" ]] && scope="the WHOLE disk ${dev} (it gets a new partition table)"
+
+  whiptail --title "$WHIPTAIL_TITLE" --defaultno --yesno "${dev} (${data_drive_desc}) can't be used as-is: ${reason}.\n\nIt can be formatted as ext4 for JustInCase.\n\nWARNING: formatting ERASES EVERYTHING on ${scope}. This cannot be undone.\n\nFormat it?" 18 78 || return 1
+
+  typed="$(whiptail --title "$WHIPTAIL_TITLE" --inputbox "Final confirmation.\n\nType the device name exactly (${dev}) to ERASE it and format it as ext4. Anything else cancels." 12 78 3>&1 1>&2 2>&3)" || return 1
+  [[ "$typed" == "$dev" ]]
+}
+
+format_data_drive() {
+  local dev="$1" type="$2" part="$1"
+  if [[ "$type" == "disk" ]]; then
+    if ! command -v sfdisk &> /dev/null; then
+      echo -e "${RED}#${RESET} sfdisk is not installed (apt install fdisk); cannot partition ${dev}."
+      return 1
+    fi
+    echo -e "${YELLOW}#${RESET} Creating a GPT partition table with one Linux partition on ${dev}...\\n"
+    printf 'label: gpt\n,,L\n' | sudo sfdisk --wipe always "$dev" || return 1
+    sudo udevadm settle
+    part="$(lsblk -lnpo NAME,TYPE "$dev" | awk '$2 == "part" { print $1; exit }')"
+    [[ -n "$part" ]] || return 1
+  fi
+  echo -e "${YELLOW}#${RESET} Formatting ${part} as ext4...\\n"
+  sudo mkfs.ext4 -F -L justincase "$part" || return 1
+  sudo udevadm settle
+  data_drive_dev="$part"
+  data_drive_fstype="ext4"
+}
+
+fstab_mountpoint_for_uuid() {
+  awk -v u="$1" '$1 !~ /^#/ && ($1 == "UUID=" u || $1 == "UUID=\"" u "\"") { print $2; exit }' "$FSTAB_FILE" 2>/dev/null
+}
+
+fstab_source_for_mountpoint() {
+  awk -v m="$1" '$1 !~ /^#/ && $2 == m { print $1; exit }' "$FSTAB_FILE" 2>/dev/null
+}
+
+backup_once() {
+  if [[ -f "$1" && ! -f "$1.justincase.bak" ]]; then sudo cp -a "$1" "$1.justincase.bak"; fi
+  return 0
+}
+
+# Mounts DEV at $data_mount_point and persists it in fstab by UUID. Idempotent: an existing fstab
+# entry for the UUID is reused as-is (its mount point wins), never duplicated.
+mount_data_drive() {
+  local dev="$1" fstype="$2" uuid existing_mp existing_src pass=0 added=false
+  uuid="$(sudo blkid -s UUID -o value "$dev" 2>/dev/null)"
+  if [[ -z "$uuid" ]]; then
+    echo -e "${RED}#${RESET} Could not read a filesystem UUID from ${dev}; not mounting it."
+    exit 1
+  fi
+
+  existing_mp="$(fstab_mountpoint_for_uuid "$uuid")"
+  if [[ -n "$existing_mp" ]]; then
+    if [[ "$existing_mp" == "$NOMAD_DIR" || "$existing_mp" == "$NOMAD_DIR"/* ]]; then
+      echo -e "${RED}#${RESET} ${FSTAB_FILE} already mounts UUID=${uuid} at ${existing_mp} (inside ${NOMAD_DIR}). Remove that line and rerun so the installer can manage the layout."
+      exit 1
+    fi
+    data_mount_point="$existing_mp"
+    echo -e "${GREEN}#${RESET} ${FSTAB_FILE} already has an entry for UUID=${uuid} (${existing_mp}); reusing it.\\n"
+  else
+    existing_src="$(fstab_source_for_mountpoint "$data_mount_point")"
+    if [[ -n "$existing_src" ]]; then
+      echo -e "${RED}#${RESET} ${FSTAB_FILE} already mounts ${existing_src} at ${data_mount_point}. Remove or fix that line, then rerun the installer."
+      exit 1
+    fi
+    [[ "$fstype" == ext* ]] && pass=2
+    backup_once "$FSTAB_FILE"
+    printf '# JustInCase data drive (added by install_nomad.sh)\nUUID=%s %s %s defaults,noatime,nofail,x-systemd.device-timeout=30s 0 %s\n' \
+      "$uuid" "$data_mount_point" "$fstype" "$pass" | sudo tee -a "$FSTAB_FILE" > /dev/null
+    added=true
+  fi
+
+  sudo mkdir -p "$data_mount_point"
+  sudo systemctl daemon-reload
+  if ! mountpoint -q "$data_mount_point" && ! sudo mount "$data_mount_point"; then
+    echo -e "${RED}#${RESET} Failed to mount ${dev} at ${data_mount_point}."
+    if [[ "$added" == true ]]; then
+      sudo sed -i "\|^UUID=${uuid} ${data_mount_point} |d" "$FSTAB_FILE"
+      echo -e "${YELLOW}#${RESET} Removed the fstab entry that was just added."
+    fi
+    exit 1
+  fi
+  echo -e "${GREEN}#${RESET} Mounted ${dev} at ${data_mount_point} (persisted in ${FSTAB_FILE} by UUID=${uuid}).\\n"
+}
+
+# Merges data-root (and the classic overlay2 store, so image layers stay under data-root rather
+# than containerd's /var/lib/containerd) into daemon.json, keeping any other settings.
+write_docker_daemon_json() {
+  local target="$1"
+  if command -v python3 &> /dev/null; then
+    sudo python3 - "$DOCKER_DAEMON_JSON" "$target" <<'PY'
+import json, os, sys
+path, root = sys.argv[1], sys.argv[2]
+cfg = {}
+if os.path.exists(path) and os.path.getsize(path) > 0:
+    with open(path) as f:
+        cfg = json.load(f)
+cfg["data-root"] = root
+cfg.setdefault("features", {})["containerd-snapshotter"] = False
+with open(path, "w") as f:
+    json.dump(cfg, f, indent=2)
+    f.write("\n")
+PY
+  elif [[ ! -s "$DOCKER_DAEMON_JSON" ]]; then
+    printf '{\n  "data-root": "%s",\n  "features": {\n    "containerd-snapshotter": false\n  }\n}\n' "$target" | sudo tee "$DOCKER_DAEMON_JSON" > /dev/null
+  else
+    echo -e "${RED}#${RESET} ${DOCKER_DAEMON_JSON} already has settings and python3 is not available to merge data-root into it."
+    return 1
+  fi
+}
+
+configure_docker_data_root() {
+  local target="$1" actual old_root old_images
+  old_root="$(get_docker_root_dir)"
+  [[ "$old_root" == "$target" ]] && { echo -e "${GREEN}#${RESET} Docker's data-root is already ${target}.\\n"; return 0; }
+  old_images="$(sudo docker images -q 2>/dev/null | wc -l)"
+
+  echo -e "${YELLOW}#${RESET} Moving Docker's data-root to ${target} (images and container layers) before the first image pull...\\n"
+  sudo mkdir -p "$(dirname "$DOCKER_DAEMON_JSON")" "$target"
+  backup_once "$DOCKER_DAEMON_JSON"
+  if ! write_docker_daemon_json "$target"; then
+    exit 1
+  fi
+
+  # Never let Docker start without the drive: a missing SSD at boot must not silently create a
+  # fresh, empty install on the SD card.
+  sudo mkdir -p "$(dirname "$DOCKER_DATA_DRIVE_DROPIN")"
+  printf '[Unit]\n# JustInCase: Docker data lives on the data drive; do not start without it.\nRequiresMountsFor=%s %s\n' \
+    "$data_mount_point" "$NOMAD_DIR" | sudo tee "$DOCKER_DATA_DRIVE_DROPIN" > /dev/null
+
+  sudo systemctl daemon-reload
+  sudo systemctl restart docker
+  actual="$(get_docker_root_dir)"
+  if [[ "$actual" != "$target" ]]; then
+    echo -e "${RED}#${RESET} Docker did not pick up the new data-root (it reports '${actual}')."
+    echo -e "${RED}#${RESET} Check ${DOCKER_DAEMON_JSON} and 'journalctl -u docker'. The previous file (if any) is at ${DOCKER_DAEMON_JSON}.justincase.bak."
+    exit 1
+  fi
+  echo -e "${GREEN}#${RESET} Docker's data-root is now ${actual}.\\n"
+  if (( old_images > 0 )); then
+    echo -e "${YELLOW}#${RESET} ${old_images} image(s) under the old data-root ${old_root} were not migrated; they are left there unused. Delete that directory yourself once you no longer need it.\\n"
+  fi
+}
+
+relocate_nomad_to_data_drive() {
+  local src="${data_mount_point}/project-nomad" existing_src
+  if [[ -n "$(ls -A "$src" 2>/dev/null)" ]]; then
+    echo -e "${YELLOW}#${RESET} ${src} already has files (previous install?). Content is kept; the database is reset by this installer as usual.\\n"
+  fi
+  sudo mkdir -p "$src"
+  sudo chown "$(whoami):$(whoami)" "$src"
+
+  existing_src="$(fstab_source_for_mountpoint "$NOMAD_DIR")"
+  if [[ -z "$existing_src" ]]; then
+    if [[ -d "$NOMAD_DIR" ]] && ! mountpoint -q "$NOMAD_DIR" && [[ -n "$(ls -A "$NOMAD_DIR" 2>/dev/null)" ]]; then
+      echo -e "${YELLOW}#${RESET} ${NOMAD_DIR} already has files on the SD card; they will be hidden (not deleted) under the data-drive mount.\\n"
+    fi
+    backup_once "$FSTAB_FILE"
+    printf '# JustInCase: NOMAD data on the data drive (added by install_nomad.sh)\n%s %s none bind,nofail,x-systemd.requires-mounts-for=%s 0 0\n' \
+      "$src" "$NOMAD_DIR" "$data_mount_point" | sudo tee -a "$FSTAB_FILE" > /dev/null
+  elif [[ "$existing_src" != "$src" ]]; then
+    echo -e "${RED}#${RESET} ${FSTAB_FILE} already mounts ${existing_src} at ${NOMAD_DIR}. Remove or fix that line, then rerun the installer."
+    exit 1
+  else
+    echo -e "${GREEN}#${RESET} ${FSTAB_FILE} already bind-mounts ${src} at ${NOMAD_DIR}.\\n"
+  fi
+
+  sudo mkdir -p "$NOMAD_DIR"
+  sudo systemctl daemon-reload
+  if ! mountpoint -q "$NOMAD_DIR" && ! sudo mount "$NOMAD_DIR"; then
+    echo -e "${RED}#${RESET} Failed to bind-mount ${src} at ${NOMAD_DIR}."
+    exit 1
+  fi
+  echo -e "${GREEN}#${RESET} ${NOMAD_DIR} now lives on the data drive (${src}).\\n"
+
+  configure_docker_data_root "${data_mount_point}/docker"
+}
+
+warn_sd_card_wear() {
+  local nomad_disk docker_root docker_disk item
+  local -a on_sd=()
+  nomad_disk="$(disk_of_path "$NOMAD_DIR")"
+  docker_root="$(get_docker_root_dir)"
+  docker_disk="$(disk_of_path "$docker_root")"
+  [[ "$nomad_disk" == /dev/mmcblk* ]] && on_sd+=("NOMAD data in ${NOMAD_DIR} (MySQL, Redis, content, logs) on ${nomad_disk}")
+  [[ "$docker_disk" == /dev/mmcblk* ]] && on_sd+=("Docker images and container layers in ${docker_root} on ${docker_disk}")
+  (( ${#on_sd[@]} == 0 )) && return 0
+
+  echo -e "${RED}#########################################################################${RESET}"
+  echo -e "${RED}#${RESET} WARNING: SD CARD WEAR"
+  for item in "${on_sd[@]}"; do
+    echo -e "${RED}#${RESET}   - ${item}"
+  done
+  echo -e "${RED}#${RESET} MySQL, Redis and Docker write to disk constantly. On an SD card this wears it out and"
+  echo -e "${RED}#${RESET} risks corruption. A USB SSD is strongly recommended. To move later: attach the drive"
+  echo -e "${RED}#${RESET} unmounted, stop NOMAD (${NOMAD_DIR}/stop_nomad.sh), and rerun this installer"
+  echo -e "${RED}#${RESET} (a rerun resets the NOMAD database)."
+  echo -e "${RED}#########################################################################${RESET}\\n"
+}
+
+setup_data_drive() {
+  local root_disk nomad_disk docker_root docker_disk use_for_all=false
+  echo -e "${YELLOW}#${RESET} Checking for additional drives to keep NOMAD's heavy writes off the SD card...\\n"
+  root_disk="$(disk_of_path /)"
+  nomad_disk="$(disk_of_path "$NOMAD_DIR")"
+  docker_root="$(get_docker_root_dir)"
+  docker_disk="$(disk_of_path "$docker_root")"
+
+  # Rerun or hand-made layout: NOMAD is already off the boot drive, so leave it alone.
+  if [[ "$nomad_disk" != "$root_disk" ]]; then
+    if [[ "$docker_disk" != "$root_disk" ]]; then
+      echo -e "${GREEN}#${RESET} ${NOMAD_DIR} (${nomad_disk}) and Docker's data-root ${docker_root} (${docker_disk}) are already off the boot drive. Skipping drive setup.\\n"
+    else
+      echo -e "${YELLOW}#${RESET} ${NOMAD_DIR} is already on ${nomad_disk}, but Docker's data-root (${docker_root}) is on the boot drive. Leaving your layout unchanged; set \"data-root\" in ${DOCKER_DAEMON_JSON} to move it.\\n"
+    fi
+    warn_sd_card_wear
+    return 0
+  fi
+
+  if ! choose_data_drive "$root_disk"; then
+    echo -e "${YELLOW}#${RESET} Not using an additional drive.\\n"
+    warn_sd_card_wear
+    return 0
+  fi
+
+  if whiptail --title "$WHIPTAIL_TITLE" --yesno "Use ${data_drive_dev} for ALL NOMAD data and containers? (Recommended)\n\nThe drive is mounted at ${data_mount_point} (persisted in /etc/fstab) and holds:\n  - ${NOMAD_DIR} (MySQL, Redis, content, logs) via a bind mount\n  - Docker's data-root (images and container layers)\nExisting files on the drive are left alone.\n\nChoose No to only mount the drive and keep NOMAD on the SD card." 18 78; then
+    use_for_all=true
+  fi
+
+  case "$data_drive_fstype" in
+    ext4|ext3|xfs|btrfs)
+      echo -e "${GREEN}#${RESET} ${data_drive_dev} has an existing ${data_drive_fstype} filesystem; mounting it as-is (nothing is formatted or deleted).\\n"
+      ;;
+    *)
+      if ! confirm_data_drive_format "$data_drive_dev" "$data_drive_type" "$data_drive_fstype"; then
+        echo -e "${YELLOW}#${RESET} Format not confirmed; ${data_drive_dev} was not touched.\\n"
+        warn_sd_card_wear
+        return 0
+      fi
+      if ! format_data_drive "$data_drive_dev" "$data_drive_type"; then
+        echo -e "${RED}#${RESET} Formatting ${data_drive_dev} failed. Check the drive and rerun the installer."
+        exit 1
+      fi
+      ;;
+  esac
+
+  mount_data_drive "$data_drive_dev" "$data_drive_fstype"
+  if [[ "$use_for_all" == true ]]; then
+    relocate_nomad_to_data_drive
+  else
+    echo -e "${YELLOW}#${RESET} ${data_mount_point} is mounted, but NOMAD stays on the SD card as requested.\\n"
+  fi
+  warn_sd_card_wear
+}
+
 success_message() {
   echo -e "${GREEN}#${RESET} Project NOMAD installation completed successfully!\\n"
   echo -e "${GREEN}#${RESET} Installation files are located at /opt/project-nomad\\n\n"
+  echo -e "${GREEN}#${RESET} Data: ${NOMAD_DIR} is on $(disk_of_path "$NOMAD_DIR"); Docker data-root is $(get_docker_root_dir)\\n"
   echo -e "${GREEN}#${RESET} Project NOMAD's Command Center should automatically start whenever your device reboots. However, if you need to start it manually, you can always do so by running: ${WHITE_R}${NOMAD_DIR}/start_nomad.sh${RESET}\\n"
   echo -e "${GREEN}#${RESET} You can now access the management interface at http://localhost:8080 or http://${local_ip_address}:8080\\n"
   echo -e "${GREEN}#${RESET} Thank you for supporting Project NOMAD!\\n"
+  warn_sd_card_wear
 }
 
 ###################################################################################################################################################################################################
@@ -556,6 +975,7 @@ main() {
   fi
   run_host_preflight "$preflight_compose_file"
 
+  setup_data_drive
   create_nomad_directory
   download_helper_scripts
   download_management_compose_file "$preflight_compose_file"
