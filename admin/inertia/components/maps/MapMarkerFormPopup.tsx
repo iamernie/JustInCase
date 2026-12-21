@@ -183,7 +183,7 @@ export default function MapMarkerFormPopup({
                     >
             <span
                 className="flex h-5 w-5 items-center justify-center rounded-full border border-border-default"
-                style={{backgroundColor: customColor ?? '#424420'}}
+                style={{backgroundColor: customColor ?? '#10233E'}}
             >
               <IconPalette size={16} fill="currentColor" stroke={1.5} className="text-white"/>
             </span>
@@ -197,12 +197,12 @@ export default function MapMarkerFormPopup({
                             onClick={() => setShowIconSelector((prev) => !prev)}
                             className="rounded-full p-0.5 transition-transform"
                             style={{
-                                outline: icon ? '2px solid #424420' : '2px solid transparent',
+                                outline: icon ? '2px solid #10233E' : '2px solid transparent',
                                 outlineOffset: '1px',
                             }}
                         >
     <span
-        className="flex h-5 w-5 items-center justify-center rounded-full border border-border-default bg-[#424420] text-white">
+        className="flex h-5 w-5 items-center justify-center rounded-full border border-border-default bg-[#10233E] text-white">
       <IconIcons size={16} fill="currentColor" stroke={1.5}/>
     </span>
                         </button>
@@ -231,7 +231,7 @@ export default function MapMarkerFormPopup({
                         type="button"
                         onClick={onCancel}
                         disabled={isSaving}
-                        className="text-xs bg-[#424420] text-white rounded px-2.5 py-1 hover:bg-[#525530] disabled:opacity-40 transition-colors"
+                        className="text-xs bg-[#10233E] text-white rounded px-2.5 py-1 hover:bg-[#2B4C77] disabled:opacity-40 transition-colors"
                     >
                         Cancel
                     </button>
@@ -240,7 +240,7 @@ export default function MapMarkerFormPopup({
                         type="button"
                         onClick={handleSave}
                         disabled={!name.trim() || isSaving}
-                        className="text-xs bg-[#424420] text-white rounded px-2.5 py-1 hover:bg-[#525530] disabled:opacity-40 transition-colors"
+                        className="text-xs bg-[#10233E] text-white rounded px-2.5 py-1 hover:bg-[#2B4C77] disabled:opacity-40 transition-colors"
                     >
                         {isSaving ? 'Saving...' : 'Save'}
                     </button>

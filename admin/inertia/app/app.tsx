@@ -26,7 +26,7 @@ if (!window.crypto?.randomUUID) {
 }
 
 createInertiaApp({
-  progress: { color: '#424420' },
+  progress: { color: '#10233E' },
 
   title: (title) => `${title} - ${appName}`,
 

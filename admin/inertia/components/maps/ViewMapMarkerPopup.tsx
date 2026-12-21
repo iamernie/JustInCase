@@ -64,7 +64,7 @@ export default function ViewMapMarkerPopup({
           <button
             type="button"
             onClick={onClose}
-            className="w-16 rounded bg-[#424420] px-2.5 py-1 text-xs text-white hover:bg-[#525530] border-none outline-none"
+            className="w-16 rounded bg-[#10233E] px-2.5 py-1 text-xs text-white hover:bg-[#2B4C77] border-none outline-none"
           >
             Close
           </button>
@@ -72,7 +72,7 @@ export default function ViewMapMarkerPopup({
           <button
             type="button"
             onClick={onEdit}
-            className="w-16 rounded bg-[#424420] px-2.5 py-1 text-xs text-white hover:bg-[#525530] border-none outline-none"
+            className="w-16 rounded bg-[#10233E] px-2.5 py-1 text-xs text-white hover:bg-[#2B4C77] border-none outline-none"
           >
             Edit
           </button>

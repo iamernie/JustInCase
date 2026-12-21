@@ -5,8 +5,8 @@ export default {
   theme: {
     extend: {
       colors: {
-        desert: "#EADAB9",
-        "desert-green-light": "#BABAAA",
+        desert: "#E9F3FC",
+        "desert-green-light": "#3D5578",
       },
     },
   },
