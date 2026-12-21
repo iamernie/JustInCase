@@ -30,6 +30,7 @@ const STAGE_LABELS: Record<SystemUpdateStatus['stage'], string> = {
   pulling: 'Pulling Images',
   pulled: 'Images Pulled',
   recreating: 'Recreating Containers',
+  pruning: 'Cleaning Up Old Images',
   complete: 'Update Complete',
   error: 'Update Failed',
 }
@@ -151,6 +152,10 @@ export default function SystemUpdatePage(props: { system: Props }) {
     mutationKey: ['checkLatestVersion'],
     mutationFn: () => api.checkLatestVersion(true),
     onSuccess: (data) => {
+      if (data && data.success === false) {
+        setError(data.message ?? 'Failed to check the latest version')
+        return
+      }
       if (data) {
         setVersionInfo({
           updateAvailable: data.updateAvailable,
@@ -449,7 +454,7 @@ export default function SystemUpdatePage(props: { system: Props }) {
               }}
               disabled={updateSettingMutation.isPending}
               label="Enable Early Access"
-              description="Receive release candidate (RC) versions before they are officially released. Note: RC versions may contain bugs and are not recommended for environments where stability and data integrity are critical."
+              description="Receive release candidate (-rc) pre-release versions before they are officially released. Note: RC versions may contain bugs and are not recommended for environments where stability and data integrity are critical."
             />
           </div>
           <CoreAutoUpdateSection />

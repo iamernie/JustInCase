@@ -3,7 +3,7 @@
 echo "Finding Project NOMAD containers..."
 
 # -a to include all containers (running and stopped)
-containers=$(docker ps -a --filter "name=^nomad_" --format "{{.Names}}")
+containers=$(docker ps -a --filter "name=^justincase_" --filter "name=^nomad_" --format "{{.Names}}")
 
 if [ -z "$containers" ]; then
     echo "No containers found for Project NOMAD Is it installed?"

@@ -2,7 +2,7 @@
 
 echo "Finding running Docker containers for Project NOMAD.."
 
-containers=$(docker ps --filter "name=^nomad_" --format "{{.Names}}")
+containers=$(docker ps --filter "name=^justincase_" --filter "name=^nomad_" --format "{{.Names}}")
 
 if [ -z "$containers" ]; then
     echo "No running containers found for Project NOMAD"

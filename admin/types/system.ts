@@ -88,7 +88,7 @@ export type NomadDiskInfo = {
 }
 
 export type SystemUpdateStatus = {
-  stage: 'idle' | 'starting' | 'pulling' | 'pulled' | 'recreating' | 'complete' | 'error'
+  stage: 'idle' | 'starting' | 'pulling' | 'pulled' | 'recreating' | 'pruning' | 'complete' | 'error'
   progress: number
   message: string
   timestamp: string

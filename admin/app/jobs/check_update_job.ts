@@ -21,7 +21,7 @@ export class CheckUpdateJob {
     const systemService = new SystemService(dockerService)
 
     try {
-      const result = await systemService.checkLatestVersion()
+      const result = await systemService.checkLatestVersion(true)
 
       if (result.updateAvailable) {
         logger.info(

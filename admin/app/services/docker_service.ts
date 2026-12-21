@@ -36,7 +36,7 @@ const AMD_GFX_MARKER_PATH = '/app/storage/.nomad-amd-gfx'
 export class DockerService {
   public docker: Docker
   private activeInstallations: Set<string> = new Set()
-  public static NOMAD_NETWORK = 'project-nomad_default'
+  public static NOMAD_NETWORK = 'justincase_default'
   public static ADMIN_CONTAINER_NAME = 'justincase_admin'
   // The admin's own storage mount destination inside its container (compose maps
   // <hostPath>:/app/storage). Used to locate the backing host path (#938).

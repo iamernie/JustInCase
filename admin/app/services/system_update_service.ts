@@ -5,7 +5,7 @@ import { join } from 'path'
 import KVStore from '#models/kv_store'
 
 interface UpdateStatus {
-  stage: 'idle' | 'starting' | 'pulling' | 'pulled' | 'recreating' | 'complete' | 'error'
+  stage: 'idle' | 'starting' | 'pulling' | 'pulled' | 'recreating' | 'pruning' | 'complete' | 'error'
   progress: number
   message: string
   timestamp: string
@@ -44,7 +44,7 @@ export class SystemUpdateService {
       let targetTag = options?.targetTag
       if (!targetTag) {
         const latestVersion = await KVStore.getValue('system.latestVersion')
-        targetTag = latestVersion ? `v${latestVersion}` : 'latest'
+        targetTag = latestVersion ? `v${latestVersion}` : 'main'
       }
 
       const requestData = {

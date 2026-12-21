@@ -377,7 +377,7 @@ export default class SystemController {
             .toLowerCase()
             .replace(/[^a-z0-9]+/g, '_')
             .replace(/^_+|_+$/g, '')
-        const serviceName = `nomad_custom_${slug}`
+        const serviceName = `justincase_custom_${slug}`
 
         const existing = await Service.query().where('service_name', serviceName).first()
         if (existing) {
@@ -560,7 +560,7 @@ export default class SystemController {
 
         // Namespaced so a tile can never collide with a curated catalog entry. The
         // seeder only ever touches names in its own DEFAULT_SERVICES list, so a
-        // `nomad_link_` row is invisible to a reseed.
+        // `justincase_link_` row is invisible to a reseed.
         const slug = payload.friendly_name
             .toLowerCase()
             .replace(/[^a-z0-9]+/g, '_')
@@ -568,7 +568,7 @@ export default class SystemController {
         if (!slug) {
             return response.status(422).send({ success: false, message: 'Enter a name using letters or numbers.' })
         }
-        const serviceName = `nomad_link_${slug}`
+        const serviceName = `justincase_link_${slug}`
 
         const existing = await Service.query().where('service_name', serviceName).first()
         if (existing) {

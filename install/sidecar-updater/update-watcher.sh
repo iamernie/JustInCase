@@ -43,6 +43,7 @@ perform_update() {
 
     # Apply target image tag to compose.yml before pulling
     log "Applying image tag '${target_tag}' to compose.yml..."
+    cp "$COMPOSE_FILE" "${COMPOSE_FILE}.pre-update" 2>> "$LOG_FILE"
     if sed -i "s|\(image: ghcr\.io/iamernie/justincase\):.*|\1:${target_tag}|" "$COMPOSE_FILE" 2>> "$LOG_FILE"; then
         log "Successfully updated compose.yml admin image tag to '${target_tag}'"
     else
@@ -64,6 +65,11 @@ perform_update() {
         write_status "pulled" 60 "Images pulled successfully"
     else
         log "ERROR: Failed to pull images"
+        if cp "${COMPOSE_FILE}.pre-update" "$COMPOSE_FILE" 2>> "$LOG_FILE"; then
+            log "Restored compose.yml from ${COMPOSE_FILE}.pre-update"
+        else
+            log "ERROR: Failed to restore compose.yml from ${COMPOSE_FILE}.pre-update"
+        fi
         write_status "error" 0 "Failed to pull Docker images - check logs"
         return 1
     fi
@@ -75,10 +81,10 @@ perform_update() {
     log "Recreating containers individually (excluding updater)..."
     
     # List of services to update (excluding updater)
-    SERVICES_TO_UPDATE="admin mysql redis dozzle"
+    SERVICES_TO_UPDATE="admin mysql redis dozzle disk-collector"
     
     local current_progress=65
-    local progress_per_service=8  # (95 - 65) / 4 services ≈ 8% per service
+    local progress_per_service=6  # (95 - 65) / 5 services ≈ 6% per service
     
     for service in $SERVICES_TO_UPDATE; do
         log "Updating service: $service"

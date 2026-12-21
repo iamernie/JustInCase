@@ -122,25 +122,29 @@ storage_cleanup() {
 
 uninstall_nomad() {
     echo "Stopping and removing Project NOMAD management containers..."
-    docker compose -p project-nomad -f "${MANAGEMENT_COMPOSE_FILE}" down
+    docker compose -p justincase -f "${MANAGEMENT_COMPOSE_FILE}" down
     echo "Allowing some time for management containers to stop..."
     sleep 5
 
 
     # Stop and remove all containers where name starts with "nomad_"
     echo "Stopping and removing all Project NOMAD app containers..."
-    docker ps -a --filter "name=^nomad_" --format "{{.Names}}" | xargs -r docker rm -f
+    docker ps -a --filter "name=^justincase_" --filter "name=^nomad_" --format "{{.Names}}" | xargs -r docker rm -f
     echo "Allowing some time for app containers to stop..."
     sleep 5
 
     echo "Containers should be stopped now."
 
     # Remove the shared Docker network (may still exist if app containers were using it during compose down)
-    echo "Removing project-nomad_default network if it exists..."
+    echo "Removing justincase_default network if it exists..."
+    docker network rm justincase_default 2>/dev/null && echo "Network removed." || echo "Network already removed or not found."
+    echo "Removing legacy project-nomad_default network if it exists..."
     docker network rm project-nomad_default 2>/dev/null && echo "Network removed." || echo "Network already removed or not found."
 
     # Remove the shared update volume
-    echo "Removing project-nomad_nomad-update-shared volume if it exists..."
+    echo "Removing justincase_justincase-update-shared volume if it exists..."
+    docker volume rm justincase_justincase-update-shared 2>/dev/null && echo "Volume removed." || echo "Volume already removed or not found."
+    echo "Removing legacy project-nomad_nomad-update-shared volume if it exists..."
     docker volume rm project-nomad_nomad-update-shared 2>/dev/null && echo "Volume removed." || echo "Volume already removed or not found."
 
     # Prompt user for storage cleanup and handle it if so

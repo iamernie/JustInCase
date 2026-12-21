@@ -35,7 +35,7 @@ const MAX_CONSECUTIVE_FAILURES = 3
  * (install/sidecar-updater/update-watcher.sh) — so a malformed tag must never be
  * able to reach it, even though releases come from a trusted repo.
  */
-const SEMVER_TAG = /^\d+\.\d+\.\d+$/
+const SEMVER_TAG = /^\d+\.\d+\.\d+(-jic\.\d+)?$/
 
 /** Cache the GitHub releases feed in-process to avoid hammering the API. */
 const RELEASES_CACHE_TTL_MS = 15 * 60 * 1000

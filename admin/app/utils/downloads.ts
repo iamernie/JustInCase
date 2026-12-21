@@ -57,7 +57,7 @@ export class InsufficientDiskSpaceError extends Error {
 // User-Agent per Wikimedia's UA policy. Identify ourselves descriptively so
 // those downloads succeed.
 const DOWNLOAD_HEADERS: Record<string, string> = {
-  'User-Agent': 'ProjectNOMAD/1.0 (+https://projectnomad.us)',
+  'User-Agent': 'JustInCase/1.0',
 }
 
 /**

@@ -629,9 +629,9 @@ download_management_compose_file() {
 }
 
 download_helper_scripts() {
-  local start_script_path="${NOMAD_DIR}/start_nomad.sh"
-  local stop_script_path="${NOMAD_DIR}/stop_nomad.sh"
-  local update_script_path="${NOMAD_DIR}/update_nomad.sh"
+  local start_script_path="${NOMAD_DIR}/start.sh"
+  local stop_script_path="${NOMAD_DIR}/stop.sh"
+  local update_script_path="${NOMAD_DIR}/update.sh"
 
   echo -e "${YELLOW}#${RESET} Copying helper scripts...\\n"
   if ! cp "$START_SCRIPT_SRC" "$start_script_path"; then
@@ -1427,7 +1427,7 @@ warn_sd_card_wear() {
   done
   echo -e "${RED}#${RESET} MySQL, Redis and Docker write to disk constantly. On an SD card this wears it out and"
   echo -e "${RED}#${RESET} risks corruption. A USB SSD is strongly recommended. To move later: attach the drive"
-  echo -e "${RED}#${RESET} unmounted, stop NOMAD (${NOMAD_DIR}/stop_nomad.sh), and rerun this installer"
+  echo -e "${RED}#${RESET} unmounted, stop NOMAD (${NOMAD_DIR}/stop.sh), and rerun this installer"
   echo -e "${RED}#${RESET} (a rerun resets the NOMAD database)."
   echo -e "${RED}#########################################################################${RESET}\\n"
 }
@@ -2233,7 +2233,7 @@ success_message() {
   echo -e "${GREEN}#${RESET} Project JustInCase installation completed successfully!\\n"
   echo -e "${GREEN}#${RESET} Installation files are located at /opt/justincase\\n\n"
   echo -e "${GREEN}#${RESET} Data: ${NOMAD_DIR} is on $(disk_of_path "$NOMAD_DIR"); Docker data-root is $(get_docker_root_dir)\\n"
-  echo -e "${GREEN}#${RESET} JustInCase's Command Center should automatically start whenever your device reboots. However, if you need to start it manually, you can always do so by running: ${WHITE_R}${NOMAD_DIR}/start_nomad.sh${RESET}\\n"
+  echo -e "${GREEN}#${RESET} JustInCase's Command Center should automatically start whenever your device reboots. However, if you need to start it manually, you can always do so by running: ${WHITE_R}${NOMAD_DIR}/start.sh${RESET}\\n"
   echo -e "${GREEN}#${RESET} You can now access the management interface at http://localhost:8080 or http://${local_ip_address}:8080\\n"
   echo -e "${GREEN}#${RESET} Thank you for using Project JustInCase!\\n"
   warn_sd_card_wear

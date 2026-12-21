@@ -569,7 +569,7 @@ export default class ServiceSeeder extends BaseSeeder {
           // DockerService attaches every managed container to. Using the name
           // rather than a host port means this survives the library being
           // remapped.
-          'KIWIX=http://nomad_kiwix_server:8080',
+          'KIWIX=http://justincase_kiwix_server:8080',
           'TRANSLATE_LANGS=fr,es,de',
           'WORKERS=8',
         ],

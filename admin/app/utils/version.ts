@@ -9,8 +9,16 @@ export function isNewerVersion(version1: string, version2: string, includePreRel
   const [base1, pre1] = normalize(version1).split('-')
   const [base2, pre2] = normalize(version2).split('-')
 
+  // JustInCase: a "jic.N" suffix is a GA build counter of the base version, not a pre-release.
+  const jicBuild = (pre?: string) => {
+    const match = pre?.match(/^jic\.(\d+)$/)
+    return match ? parseInt(match[1], 10) : null
+  }
+  const jic1 = jicBuild(pre1)
+  const jic2 = jicBuild(pre2)
+
   // If pre-releases are not included and version1 is a pre-release, don't consider it newer
-  if (!includePreReleases && pre1) {
+  if (!includePreReleases && pre1 && jic1 === null) {
     return false
   }
 
@@ -24,6 +32,11 @@ export function isNewerVersion(version1: string, version2: string, includePreRel
     if (a > b) return true
     if (a < b) return false
   }
+
+  // Base versions equal, JustInCase builds: plain GA counts as build 0, and any GA build beats a pre-release
+  if (jic1 !== null && jic2 !== null) return jic1 > jic2
+  if (jic1 !== null) return pre2 ? true : jic1 > 0
+  if (jic2 !== null) return false
 
   // Base versions equal — GA > RC, RC.n+1 > RC.n
   if (!pre1 && pre2) return true // v1 is GA, v2 is RC → v1 is newer

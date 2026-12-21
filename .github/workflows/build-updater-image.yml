@@ -76,4 +76,4 @@ jobs:
           context: install/sidecar-updater
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ env.IMAGE }}:main
+          tags: ${{ steps.meta.outputs.tags }}
