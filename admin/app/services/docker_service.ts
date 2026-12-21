@@ -1222,7 +1222,7 @@ export class DockerService {
     )
 
     try {
-      await this._ensureSelfSignedCert(dataDir, 'Project NOMAD Vaultwarden')
+      await this._ensureSelfSignedCert(dataDir, 'JustInCase Vaultwarden')
       this._broadcast(
         SERVICE_NAMES.VAULTWARDEN,
         'preinstall',
@@ -1258,7 +1258,7 @@ export class DockerService {
     )
 
     try {
-      await this._ensureSelfSignedCert(certDir, 'Project NOMAD MeshCore Web')
+      await this._ensureSelfSignedCert(certDir, 'JustInCase MeshCore Web')
 
       // SSL server block bind-mounted over the image's default.conf. Serves the Flutter build that
       // already lives at /usr/share/nginx/html in the image, over HTTPS only, with the SPA fallback

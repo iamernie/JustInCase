@@ -81,7 +81,7 @@ The installer checks that it is on a Pi 4 with a 64-bit OS, installs Docker, off
 ## Updating
 
 ```bash
-sudo bash /opt/justincase/update_nomad.sh
+sudo bash /opt/justincase/update.sh
 ```
 
 This pulls the current images and recreates the containers. Your data, content and settings are untouched.

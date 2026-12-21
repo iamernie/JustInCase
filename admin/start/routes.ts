@@ -57,7 +57,6 @@ import {
 import {
   installServiceValidator,
   affectServiceValidator,
-  subscribeToReleaseNotesValidator,
   checkLatestVersionValidator,
   updateServiceValidator,
   preflightValidator,
@@ -650,11 +649,6 @@ router
     documented(router.get('/content/auto-update/status', [SystemController, 'getContentAutoUpdateStatus']), {
       summary: 'Get content auto-update status',
       tags: ['system'],
-    })
-    documented(router.post('/subscribe-release-notes', [SystemController, 'subscribeToReleaseNotes']), {
-      summary: 'Subscribe to release notes',
-      tags: ['system'],
-      request: subscribeToReleaseNotesValidator,
     })
     documented(router.get('/latest-version', [SystemController, 'checkLatestVersion']), {
       summary: 'Check the latest available version',

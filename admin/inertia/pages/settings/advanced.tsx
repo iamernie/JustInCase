@@ -137,7 +137,7 @@ export default function AdvancedPage(props: {
           <StyledSectionHeader title="Connectivity" className="mt-8 mb-4" />
           <div className="bg-surface-primary rounded-lg border-2 border-border-subtle p-6">
             <p className="text-sm text-text-secondary mb-4">
-              NOMAD periodically checks whether it can reach the internet. By default it probes
+              JustInCase periodically checks whether it can reach the internet. By default it probes
               Cloudflare's utility endpoint with a few fallbacks. Set a custom endpoint below if your
               network blocks the defaults. Leave blank to use the built-in defaults.
             </p>
@@ -184,7 +184,7 @@ export default function AdvancedPage(props: {
           <StyledSectionHeader title="Reverse Proxy" className="mt-8 mb-4" />
           <div className="bg-surface-primary rounded-lg border-2 border-border-subtle p-6">
             <p className="text-sm text-text-secondary mb-4">
-              If you reach NOMAD through a reverse proxy or a local DNS name, enter the address of
+              If you reach JustInCase through a reverse proxy or a local DNS name, enter the address of
               the &ldquo;Service Logs &amp; Metrics&rdquo; page here. Leave blank to use the default
               (port 9999 on this server).
             </p>

@@ -138,7 +138,7 @@ export default function ScoreReveal({
               <p className="text-desert-stone-dark">
                 {scoreInfo.isPartial
                   ? scoreInfo.cta
-                  : 'Your NOMAD Score is a weighted composite of all benchmark results.'}
+                  : 'Your Benchmark Score is a weighted composite of all benchmark results.'}
               </p>
             </div>
           </div>

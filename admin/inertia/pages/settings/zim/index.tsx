@@ -151,7 +151,7 @@ export default function ZimPage() {
                   variant="secondary"
                   icon={'IconRefresh'}
                   loading={rescanMutation.isPending}
-                  title="Rebuild the Kiwix library index from the files on disk. Use this after manually adding ZIM files outside of NOMAD."
+                  title="Rebuild the Kiwix library index from the files on disk. Use this after manually adding ZIM files outside of JustInCase."
                   onClick={() => rescanMutation.mutate()}
                 >
                   Rescan Library

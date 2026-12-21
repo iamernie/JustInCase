@@ -151,7 +151,7 @@ const CreatorPacksSection: React.FC<CreatorPacksSectionProps> = ({ allowUninstal
         {packToUninstall && (
           <p className="text-text-secondary">
             This removes the downloaded videos (
-            {formatBytes(packToUninstall.size_mb * 1024 * 1024, 0)}) from this NOMAD. You can
+            {formatBytes(packToUninstall.size_mb * 1024 * 1024, 0)}) from this device. You can
             reinstall the pack anytime.
           </p>
         )}

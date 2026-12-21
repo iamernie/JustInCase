@@ -45,6 +45,8 @@ import Dockerode from 'dockerode'
 // Note: Since NOMAD is open source, a determined attacker could extract this.
 // For stronger protection, see challenge-response authentication.
 const BENCHMARK_HMAC_SECRET = '778ba65d0bc0e23119e5ffce4b3716648a7d071f0a47ec3f'
+// JustInCase: upstream leaderboard submission disabled
+const UPSTREAM_LEADERBOARD_DISABLED = true
 
 // Re-export default weights for use in service
 const SCORE_WEIGHTS = {
@@ -297,6 +299,10 @@ export class BenchmarkService {
    * Submit benchmark results to central repository
    */
   async submitToRepository(benchmarkId?: string, anonymous?: boolean): Promise<RepositorySubmitResponse> {
+    // JustInCase: upstream leaderboard submission disabled
+    if (UPSTREAM_LEADERBOARD_DISABLED) {
+      throw new Error('Benchmark sharing is disabled in JustInCase.')
+    }
     const result = benchmarkId
       ? await this.getResultById(benchmarkId)
       : await this.getLatestResult()
@@ -487,6 +493,8 @@ export class BenchmarkService {
    * Get comparison stats from central repository
    */
   async getComparisonStats(): Promise<RepositoryStats | null> {
+    // JustInCase: upstream leaderboard stats fetch disabled
+    if (UPSTREAM_LEADERBOARD_DISABLED) return null
     try {
       const response = await axios.get('https://benchmark.projectnomad.us/api/v1/stats', {
         timeout: 10000,

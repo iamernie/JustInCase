@@ -19,15 +19,15 @@ export function getScoreDisplay(type: BenchmarkType): {
       return {
         label: 'System Score',
         isPartial: true,
-        cta: 'This is a partial result, not your NOMAD Score. Run a Full Benchmark to get your NOMAD Score.',
+        cta: 'This is a partial result, not your Benchmark Score. Run a Full Benchmark to get your Benchmark Score.',
       }
     case 'ai':
       return {
         label: 'AI Score',
         isPartial: true,
-        cta: 'This is a partial result, not your NOMAD Score. Run a Full Benchmark to get your NOMAD Score.',
+        cta: 'This is a partial result, not your Benchmark Score. Run a Full Benchmark to get your Benchmark Score.',
       }
     default:
-      return { label: 'NOMAD Score', isPartial: false, cta: '' }
+      return { label: 'Benchmark Score', isPartial: false, cta: '' }
   }
 }

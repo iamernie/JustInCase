@@ -6,6 +6,7 @@ import { useNotifications } from '~/context/NotificationContext'
 import { useModals } from '~/context/ModalContext'
 import api from '~/lib/api'
 import type { GpuHealthStatus } from '../../types/system'
+import { SERVICE_NAMES } from '../../constants/service_names'
 
 const DISMISS_KEY = 'nomad:gpu-banner-dismissed'
 const HSA_OVERRIDE_PATTERN = /^\d{1,2}\.\d{1,2}\.\d{1,2}$/
@@ -52,7 +53,7 @@ export default function GpuPassthroughAlert({
   const reinstall = async () => {
     setReinstalling(true)
     try {
-      const response = await api.forceReinstallService('nomad_ollama')
+      const response = await api.forceReinstallService(SERVICE_NAMES.OLLAMA)
       if (!response || !response.success) {
         throw new Error(response?.message || 'Force reinstall failed')
       }

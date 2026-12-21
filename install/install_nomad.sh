@@ -1067,12 +1067,12 @@ run_host_preflight() {
     done < <(get_published_management_ports "$compose_file")
 
     if [[ "$port_conflict" == true ]]; then
-      echo -e "${RED}#${RESET} If Project NOMAD is already installed on this host, these ports are expected to be in use. Rerunning the installer is not an update path and will reset the database."
+      echo -e "${RED}#${RESET} If JustInCase is already installed on this host, these ports are expected to be in use. Rerunning the installer is not an update path and will reset the database."
     fi
   fi
 
   if [[ "$failed" == true ]]; then
-    echo -e "${RED}#${RESET} Project NOMAD host preflight failed before installation resources were created."
+    echo -e "${RED}#${RESET} JustInCase host preflight failed before installation resources were created."
     exit 1
   fi
 
@@ -1199,12 +1199,12 @@ choose_data_drive() {
   echo ""
 
   if (( ${#candidates[@]} == 1 )); then
-    if ! whiptail_tty --title "$WHIPTAIL_TITLE" --yesno "Found an unmounted drive:\n\n  ${menu_items[0]}  (${menu_items[1]})\n\nMount it?\n\n(Next you'll be asked whether to keep all NOMAD data and containers on it, which saves the SD card from constant writes.)" 16 78; then
+    if ! whiptail_tty --title "$WHIPTAIL_TITLE" --yesno "Found an unmounted drive:\n\n  ${menu_items[0]}  (${menu_items[1]})\n\nMount it?\n\n(Next you'll be asked whether to keep all JustInCase data and containers on it, which saves the SD card from constant writes.)" 16 78; then
       return 1
     fi
     choice="${menu_items[0]}"
   else
-    if ! choice="$(whiptail_tty --title "$WHIPTAIL_TITLE" --menu "Found ${#candidates[@]} unmounted drives. Pick one to mount, or Skip.\n\n(Next you'll be asked whether to keep all NOMAD data and containers on it.)" 20 78 8 "${menu_items[@]}" "skip" "Don't mount anything (keep everything on the SD card)" 3>&1 1>&2 2>&3)"; then
+    if ! choice="$(whiptail_tty --title "$WHIPTAIL_TITLE" --menu "Found ${#candidates[@]} unmounted drives. Pick one to mount, or Skip.\n\n(Next you'll be asked whether to keep all JustInCase data and containers on it.)" 20 78 8 "${menu_items[@]}" "skip" "Don't mount anything (keep everything on the SD card)" 3>&1 1>&2 2>&3)"; then
       return 1
     fi
     [[ "$choice" == "skip" ]] && return 1
@@ -1390,7 +1390,7 @@ relocate_nomad_to_data_drive() {
       echo -e "${YELLOW}#${RESET} ${NOMAD_DIR} already has files on the SD card; they will be hidden (not deleted) under the data-drive mount.\\n"
     fi
     backup_once "$FSTAB_FILE"
-    printf '# JustInCase: NOMAD data on the data drive (added by install_nomad.sh)\n%s %s none bind,nofail,x-systemd.requires-mounts-for=%s 0 0\n' \
+    printf '# JustInCase: data on the data drive (added by install_nomad.sh)\n%s %s none bind,nofail,x-systemd.requires-mounts-for=%s 0 0\n' \
       "$src" "$NOMAD_DIR" "$data_mount_point" | sudo tee -a "$FSTAB_FILE" > /dev/null
   elif [[ "$existing_src" != "$src" ]]; then
     echo -e "${RED}#${RESET} ${FSTAB_FILE} already mounts ${existing_src} at ${NOMAD_DIR}. Remove or fix that line, then rerun the installer."
@@ -1416,7 +1416,7 @@ warn_sd_card_wear() {
   nomad_disk="$(disk_of_path "$NOMAD_DIR")"
   docker_root="$(get_docker_root_dir)"
   docker_disk="$(disk_of_path "$docker_root")"
-  [[ "$nomad_disk" == /dev/mmcblk* ]] && on_sd+=("NOMAD data in ${NOMAD_DIR} (MySQL, Redis, content, logs) on ${nomad_disk}")
+  [[ "$nomad_disk" == /dev/mmcblk* ]] && on_sd+=("JustInCase data in ${NOMAD_DIR} (MySQL, Redis, content, logs) on ${nomad_disk}")
   [[ "$docker_disk" == /dev/mmcblk* ]] && on_sd+=("Docker images and container layers in ${docker_root} on ${docker_disk}")
   (( ${#on_sd[@]} == 0 )) && return 0
 
@@ -1427,14 +1427,14 @@ warn_sd_card_wear() {
   done
   echo -e "${RED}#${RESET} MySQL, Redis and Docker write to disk constantly. On an SD card this wears it out and"
   echo -e "${RED}#${RESET} risks corruption. A USB SSD is strongly recommended. To move later: attach the drive"
-  echo -e "${RED}#${RESET} unmounted, stop NOMAD (${NOMAD_DIR}/stop.sh), and rerun this installer"
-  echo -e "${RED}#${RESET} (a rerun resets the NOMAD database)."
+  echo -e "${RED}#${RESET} unmounted, stop JustInCase (${NOMAD_DIR}/stop.sh), and rerun this installer"
+  echo -e "${RED}#${RESET} (a rerun resets the JustInCase database)."
   echo -e "${RED}#########################################################################${RESET}\\n"
 }
 
 setup_data_drive() {
   local root_disk nomad_disk docker_root docker_disk use_for_all=false
-  echo -e "${YELLOW}#${RESET} Checking for additional drives to keep NOMAD's heavy writes off the SD card...\\n"
+  echo -e "${YELLOW}#${RESET} Checking for additional drives to keep JustInCase's heavy writes off the SD card...\\n"
   root_disk="$(disk_of_path /)"
   nomad_disk="$(disk_of_path "$NOMAD_DIR")"
   docker_root="$(get_docker_root_dir)"
@@ -1457,7 +1457,7 @@ setup_data_drive() {
     return 0
   fi
 
-  if whiptail_tty --title "$WHIPTAIL_TITLE" --yesno "Use ${data_drive_dev} for ALL NOMAD data and containers? (Recommended)\n\nThe drive is mounted at ${data_mount_point} (persisted in /etc/fstab) and holds:\n  - ${NOMAD_DIR} (MySQL, Redis, content, logs) via a bind mount\n  - Docker's data-root (images and container layers)\nExisting files on the drive are left alone.\n\nChoose No to only mount the drive and keep NOMAD on the SD card." 18 78; then
+  if whiptail_tty --title "$WHIPTAIL_TITLE" --yesno "Use ${data_drive_dev} for ALL JustInCase data and containers? (Recommended)\n\nThe drive is mounted at ${data_mount_point} (persisted in /etc/fstab) and holds:\n  - ${NOMAD_DIR} (MySQL, Redis, content, logs) via a bind mount\n  - Docker's data-root (images and container layers)\nExisting files on the drive are left alone.\n\nChoose No to only mount the drive and keep JustInCase on the SD card." 18 78; then
     use_for_all=true
   fi
 
@@ -1487,7 +1487,7 @@ setup_data_drive() {
   if [[ "$use_for_all" == true ]]; then
     relocate_nomad_to_data_drive
   else
-    echo -e "${YELLOW}#${RESET} ${data_mount_point} is mounted, but NOMAD stays on the SD card as requested.\\n"
+    echo -e "${YELLOW}#${RESET} ${data_mount_point} is mounted, but JustInCase stays on the SD card as requested.\\n"
   fi
   warn_sd_card_wear
 }
@@ -2008,7 +2008,7 @@ prep_step_logs() {
     echo -e "${GREEN}#${RESET} journald already keeps the system logs in RAM (Storage=${storage}).\\n"
     pi_prep_note "System logs: already in RAM"
   else
-    if [[ "$mode" != recommended ]] && ! whiptail_tty --title "$WHIPTAIL_TITLE" --yesno "System logs to RAM\n\nsystemd-journald currently keeps the system logs on the SD card (Storage=${storage}, /var/log/journal). This switches it to Storage=volatile: the journal lives in RAM under /run, capped at ${JOURNALD_RUNTIME_MAX}, via the drop-in ${JOURNALD_DROPIN}.\n\nTrade-off: system logs are LOST ON EVERY REBOOT. That is acceptable for this appliance; NOMAD's own logs and database stay under ${NOMAD_DIR}.\n\nTakes effect now, no reboot. Undo: delete the drop-in and restart systemd-journald.\n\nApply it?" 20 78; then
+    if [[ "$mode" != recommended ]] && ! whiptail_tty --title "$WHIPTAIL_TITLE" --yesno "System logs to RAM\n\nsystemd-journald currently keeps the system logs on the SD card (Storage=${storage}, /var/log/journal). This switches it to Storage=volatile: the journal lives in RAM under /run, capped at ${JOURNALD_RUNTIME_MAX}, via the drop-in ${JOURNALD_DROPIN}.\n\nTrade-off: system logs are LOST ON EVERY REBOOT. That is acceptable for this appliance; JustInCase's own logs and database stay under ${NOMAD_DIR}.\n\nTakes effect now, no reboot. Undo: delete the drop-in and restart systemd-journald.\n\nApply it?" 20 78; then
       echo -e "${YELLOW}#${RESET} Leaving the system logs on disk.\\n"
       pi_prep_note "System logs: skipped"
       return 0

@@ -61,7 +61,7 @@ const SYSTEM_ITEMS = [
     to: '/easy-setup',
     target: '',
     description:
-      'Not sure where to start? Use the setup wizard to quickly configure your NOMAD!',
+      'Not sure where to start? Use the setup wizard to quickly configure JustInCase!',
     icon: <IconBolt size={48} />,
     installed: true,
     displayOrder: 50,
@@ -91,7 +91,7 @@ const SYSTEM_ITEMS = [
     label: 'Settings',
     to: '/settings/system',
     target: '',
-    description: 'Configure your NOMAD settings',
+    description: 'Configure your JustInCase settings',
     icon: <IconSettings size={48} />,
     installed: true,
     displayOrder: 53,
@@ -291,7 +291,7 @@ export default function Home(props: {
               {isLinkTile && (
                 <span
                   className={`absolute top-2 left-2 ${tileColor.marker}`}
-                  title="A shortcut you added. NOMAD does not manage this."
+                  title="A shortcut you added. JustInCase does not manage this."
                 >
                   <IconExternalLink size={16} />
                 </span>

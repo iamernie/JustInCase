@@ -92,7 +92,7 @@ export function evaluateBindMounts(
     // At or above project-nomad's own install tree (covers `/`, `/opt`, `/opt/justincase`).
     if (host === installRoot || isWithin(installRoot, host)) {
       blocked.push(
-        `Mounting "${hostPath}" would expose project-nomad's own files and is not allowed.`
+        `Mounting "${hostPath}" would expose JustInCase's own files and is not allowed.`
       )
       continue
     }
@@ -132,7 +132,7 @@ export function evaluateImageReference(image: string): GuardEvaluation {
 
   if (!TRUSTED_REGISTRIES.includes(registry)) {
     warnings.push(
-      `Image is from "${registry}", which is outside project-nomad's trusted registries. Only install images you trust.`
+      `Image is from "${registry}", which is outside JustInCase's trusted registries. Only install images you trust.`
     )
   }
 

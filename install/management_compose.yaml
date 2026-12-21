@@ -1,6 +1,6 @@
 # JustInCase management services Docker Compose configuration (personal fork of Project NOMAD)
 #
-# This compose file defines the admin server, database, and other supporting services required to run Project NOMAD
+# This compose file defines the admin server, database, and other supporting services required to run JustInCase
 # You can use this with `docker-compose up -d` to start all the necessary services with a single command after installation.
 #
 # Note: we recommend leaving all of the environment variables as-is except for any "replaceme" values,
@@ -29,10 +29,10 @@ services:
       - "8080:8080"
     volumes:
       # RELOCATING STORAGE: the host path on the LEFT of the colon below is the single source of
-      # truth for where all NOMAD data lives (ZIMs, AI models, notes, etc.). At runtime the admin
+      # truth for where all JustInCase data lives (ZIMs, AI models, notes, etc.). At runtime the admin
       # inspects this mount and points every child app (Kiwix, Ollama, etc.) at the same host
       # location automatically, so you do NOT edit each service. To move storage:
-      #   1. Stop NOMAD (`docker compose down`) and MOVE the existing data to the new location,
+      #   1. Stop JustInCase (`docker compose down`) and MOVE the existing data to the new location,
       #      keeping the subfolders intact (e.g. <new-path>/zim, <new-path>/models). Pointing at an
       #      empty folder gives an empty Information Library, not your existing content.
       #   2. Change the host path on the left of the colon below to the new location.

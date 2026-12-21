@@ -73,14 +73,14 @@ RUN set -eux; \
     /usr/local/bin/pmtiles version
 
 # Labels
-LABEL org.opencontainers.image.title="Project NOMAD" \
-      org.opencontainers.image.description="The Project NOMAD Official Docker image" \
+LABEL org.opencontainers.image.title="Project JustInCase" \
+      org.opencontainers.image.description="JustInCase admin image (personal fork of Project NOMAD)" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.created="${BUILD_DATE}" \
       org.opencontainers.image.revision="${VCS_REF}" \
-      org.opencontainers.image.vendor="Crosstalk Solutions, LLC" \
-      org.opencontainers.image.documentation="https://github.com/CrosstalkSolutions/project-nomad/blob/main/README.md" \
-      org.opencontainers.image.source="https://github.com/CrosstalkSolutions/project-nomad" \
+      org.opencontainers.image.vendor="iamernie (fork of Crosstalk Solutions' Project NOMAD)" \
+      org.opencontainers.image.documentation="https://github.com/iamernie/JustInCase/blob/main/README.md" \
+      org.opencontainers.image.source="https://github.com/iamernie/JustInCase" \
       org.opencontainers.image.licenses="Apache-2.0"
 
 ENV NODE_ENV=production

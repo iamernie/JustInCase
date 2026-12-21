@@ -1,20 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: 🔒 Report a Security Vulnerability
-    url: https://github.com/Crosstalk-Solutions/project-nomad/security/advisories/new
+    url: https://github.com/iamernie/JustInCase/security/advisories/new
     about: Report a security issue privately. Please do not open a public issue for a vulnerability.
-  - name: 💬 Discord Community
-    url: https://www.projectnomad.us/discord
-    about: Join our Discord community for general questions, support, and discussions
-  - name: 📖 Documentation
-    url: https://projectnomad.us
-    about: Check the official documentation and guides
-  - name: 🏆 Community Leaderboard
-    url: https://benchmark.projectnomad.us
-    about: View the NOMAD benchmark leaderboard
   - name: 🤝 Contributing Guide
-    url: https://github.com/Crosstalk-Solutions/project-nomad/blob/main/CONTRIBUTING.md
-    about: Learn how to contribute to Project NOMAD
-  - name: 📅 Roadmap
-    url: https://roadmap.projectnomad.us
-    about: See our public roadmap, vote on features, and suggest new ones
+    url: https://github.com/iamernie/JustInCase/blob/main/CONTRIBUTING.md
+    about: About contributing to JustInCase

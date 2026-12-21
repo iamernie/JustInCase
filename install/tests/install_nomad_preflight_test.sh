@@ -1052,7 +1052,7 @@ rmdir "$side_effect_dir"
 main_status=$?
 if [[ "$main_status" -ne 0 ]] &&
    [[ ! -e "$side_effect_dir" ]] &&
-   grep -Fq "Project NOMAD host preflight failed" /tmp/nomad-preflight-main-test.out; then
+   grep -Fq "JustInCase host preflight failed" /tmp/nomad-preflight-main-test.out; then
   pass "main fails preflight before creating the installation directory"
 else
   fail "main fails preflight before creating the installation directory"

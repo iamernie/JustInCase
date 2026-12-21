@@ -57,7 +57,7 @@ perform_update() {
     log "Pulling latest Docker images..."
 
     # Snapshot the images backing our managed repos before the pull supersedes
-    # them, so the post-update cleanup can drop only NOMAD's own dangling layers.
+    # them, so the post-update cleanup can drop only our own dangling layers.
     PRE_UPDATE_IMAGE_IDS=$(snapshot_managed_image_ids)
 
     if docker compose -p "$COMPOSE_PROJECT_NAME" -f "$COMPOSE_FILE" pull >> "$LOG_FILE" 2>&1; then
@@ -125,7 +125,7 @@ perform_update() {
 # Record the full image IDs currently backing our compose-managed repositories
 # BEFORE we pull. After the pull, the old digests of moving tags (e.g. :latest)
 # become dangling <none> images; knowing their IDs lets the cleanup target only
-# NOMAD's own images and leave every other app's dangling images on this shared
+# our own images and leave every other app's dangling images on this shared
 # host's Docker daemon alone. --no-trunc so IDs match `docker images` output later.
 snapshot_managed_image_ids() {
     local managed_repos

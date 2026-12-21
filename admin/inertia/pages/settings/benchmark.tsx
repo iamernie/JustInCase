@@ -220,7 +220,7 @@ export default function BenchmarkPage(props: {
           <div className="mb-8">
             <h1 className="text-4xl font-bold text-desert-green mb-2">System Benchmark</h1>
             <p className="text-desert-stone-dark">
-              Measure your server's performance and compare with the NOMAD community
+              Measure this server's performance
             </p>
           </div>
 
@@ -267,7 +267,7 @@ export default function BenchmarkPage(props: {
                     <Alert
                       type="warning"
                       title={`${aiAssistantName} Required`}
-                      message={`Full benchmark requires ${aiAssistantName} to be installed. Install it to measure your complete NOMAD capability and share results with the community.`}
+                      message={`Full benchmark requires ${aiAssistantName} to be installed. Install it to measure your complete capability and share results with the community.`}
                       variant="bordered"
                       dismissible
                       onDismiss={() => setShowAIRequiredAlert(false)}
@@ -342,7 +342,7 @@ export default function BenchmarkPage(props: {
               <section className="mb-12">
                 <h2 className="text-2xl font-bold text-desert-green mb-6 flex items-center gap-2">
                   <div className="w-1 h-6 bg-desert-green" />
-                  {scoreInfo?.label ?? 'NOMAD Score'}
+                  {scoreInfo?.label ?? 'Benchmark Score'}
                   {scoreInfo?.isPartial && (
                     <span className="ml-1 px-2 py-0.5 rounded-full bg-desert-stone-light text-desert-stone-dark text-xs font-semibold uppercase tracking-wide">
                       Partial
@@ -355,7 +355,7 @@ export default function BenchmarkPage(props: {
                     <div className="shrink-0">
                       <CircularGauge
                         value={latestResult.nomad_score}
-                        label={latestResult.nomad_score_v2 != null ? 'Legacy Score' : 'NOMAD Score'}
+                        label={latestResult.nomad_score_v2 != null ? 'Legacy Score' : 'Benchmark Score'}
                         size="lg"
                         variant="cpu"
                         subtext="out of 100"
@@ -371,8 +371,8 @@ export default function BenchmarkPage(props: {
                               {latestResult.nomad_score_v2.toFixed(1)}
                             </div>
                             <div className="text-sm text-desert-stone-dark flex items-center gap-1">
-                              NOMAD Score
-                              <InfoTooltip text="NOMAD Score v2 is an uncapped index versus the NOMAD Reference Build, which scores exactly 1000. Higher is better, and there is no ceiling." />
+                              Benchmark Score
+                              <InfoTooltip text="Benchmark Score v2 is an uncapped index versus the upstream reference build, which scores exactly 1000. Higher is better, and there is no ceiling." />
                             </div>
                           </div>
                           <p className="text-sm text-desert-stone-dark">
@@ -403,7 +403,7 @@ export default function BenchmarkPage(props: {
                           <p className="text-desert-stone-dark">
                             {scoreInfo?.isPartial
                           ? scoreInfo.cta
-                          : 'Your NOMAD Score is a weighted composite of all benchmark results.'}
+                          : 'Your Benchmark Score is a weighted composite of all benchmark results.'}
                           </p>
                         </>
                       )}
@@ -487,16 +487,7 @@ export default function BenchmarkPage(props: {
                           title="Shared with Community"
                           message="Your benchmark has been submitted to the community leaderboard. Thanks for contributing!"
                           variant="bordered"
-                        >
-                          <a
-                            href="https://benchmark.projectnomad.us"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-sm text-desert-green hover:underline mt-2 inline-block"
-                          >
-                            View the leaderboard →
-                          </a>
-                        </Alert>
+                        />
                       )}
                     </div>
                   </div>
@@ -674,7 +665,7 @@ export default function BenchmarkPage(props: {
                         </div>
                       </div>
                       <div>
-                        <div className="text-desert-stone-dark">NOMAD Score</div>
+                        <div className="text-desert-stone-dark">Benchmark Score</div>
                         <div className="font-bold text-desert-green">
                           {(latestResult.nomad_score_v2 ?? latestResult.nomad_score).toFixed(1)}
                         </div>

@@ -1,5 +1,7 @@
 # Release Notes
 
+*These are the release notes of upstream Project NOMAD, which JustInCase is based on. JustInCase release notes start at its own releases.*
+
 ## Version 1.35.3 - December 8, 2026
 
 ### Features
@@ -1081,10 +1083,8 @@
 
 ## Support
 
-- **Discord:** [Join the Community](https://www.projectnomad.us/discord) — Get help, share your builds, and connect with other NOMAD users
-- **Bug Reports:** [GitHub Issues](https://github.com/Crosstalk-Solutions/project-nomad/issues)
-- **Website:** [www.projectnomad.us](https://www.projectnomad.us)
+- **Bug Reports:** [GitHub Issues](https://github.com/iamernie/JustInCase/issues)
 
 ---
 
-*For the full changelog, see our [GitHub releases](https://github.com/Crosstalk-Solutions/project-nomad/releases).*
+*For the full upstream changelog, see the [upstream releases](https://github.com/Crosstalk-Solutions/project-nomad/releases).*
