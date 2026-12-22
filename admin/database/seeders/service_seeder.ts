@@ -277,25 +277,33 @@ export default class ServiceSeeder extends BaseSeeder {
           RestartPolicy: { Name: 'unless-stopped' },
           PortBindings: { '80/tcp': [{ HostPort: '8410' }] },
           Binds: [
-            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/filebrowser/files:/folder`,
+            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/filebrowser/files:/srv`,
             `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/filebrowser/quantum-data:/home/filebrowser/data`,
-            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/books:/folder/books`,
-            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/maps:/folder/maps`,
-            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/media:/folder/media`,
-            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/kb_uploads:/folder/kb_uploads`,
-            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/zim:/folder/zim`,
+            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/books:/srv/books`,
+            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/maps:/srv/maps`,
+            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/media:/srv/media`,
+            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/kb_uploads:/srv/kb_uploads`,
+            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/zim:/srv/zim`,
             // Sync Vault copies, read-only: an edit here would be undone by the next sync.
-            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/vault:/folder/vault:ro`,
+            `${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/vault:/srv/vault:ro`,
           ],
         },
         ExposedPorts: { '80/tcp': {} },
-        // Without auth.adminPassword or FILEBROWSER_ADMIN_PASSWORD, Quantum generates a random
-        // admin password and prints it once to the container logs ("initial admin password"),
-        // which a non-technical user can't reach. Seed a known admin/justincase login through
-        // FILEBROWSER_ADMIN_PASSWORD instead (plaintext, unlike the old FB_PASSWORD bcrypt hash);
-        // the docs tell users to change it. A login stays, which is the safer default anyway for a
-        // read/write/delete file manager.
-        Env: ['FILEBROWSER_ADMIN_PASSWORD=justincase'],
+        // Quantum v2.1.1 (verified on a dev box): the image ships its default config.yaml inside
+        // /home/filebrowser/data, so a bind-mounted (empty) data folder hides it and the app exits
+        // with "config file ... does not exist". Point FILEBROWSER_CONFIG at the image's second
+        // copy instead; the database still lands in the bound data folder. Its sources root is
+        // /srv, hence the /srv binds above. FILEBROWSER_ADMIN_PASSWORD does not yield a working
+        // login in this version, so the entrypoint seeds a known admin/justincase login once,
+        // through Quantum's own CLI, before the server starts; the docs tell users to change it
+        // (Quantum also asks for a change on first login). A login stays, which is the safer
+        // default anyway for a read/write/delete file manager.
+        Env: ['FILEBROWSER_CONFIG=/home/filebrowser/config.yaml'],
+        Entrypoint: [
+          '/bin/sh',
+          '-c',
+          'if [ ! -s /home/filebrowser/data/database.sqlite ]; then ./filebrowser user set admin --password justincase --admin --no-input -c /home/filebrowser/config.yaml >/dev/null 2>&1; fi; exec ./filebrowser',
+        ],
         User: 'root'
       }),
       ui_location: '8410',
@@ -660,5 +668,11 @@ export default class ServiceSeeder extends BaseSeeder {
         })
       }
     }
+
+    // JustInCase: drop the rows of retired catalog apps that were never installed (or are already
+    // uninstalled), so they disappear from the Supply Depot on existing devices. An installed one
+    // stays until the user uninstalls it, because its container would otherwise be orphaned.
+    const retired = [SERVICE_NAMES.FILEBROWSER]
+    await Service.query().whereIn('service_name', retired).where('installed', false).delete()
   }
 }
