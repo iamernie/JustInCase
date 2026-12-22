@@ -84,10 +84,11 @@ jobs:
           else
             v="$(jq -r .version package.json)"
           fi
-          # Guard: tags, manual input and package.json must be a plain X.Y.Z (no hyphen or suffix),
-          # so a stray tag (e.g. an upstream pre-release) or a typo fails here, not in merge.
-          if [[ ! "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::'${v}' is not a usable version (expected e.g. 1.0.0)"
+          # Guard: tags, manual input and package.json must be a plain X.Y.Z, or a release
+          # candidate X.Y.Z-rc.N (early-access devices only; a pre-release GitHub release goes with it).
+          # Anything else (a stray upstream pre-release tag, a typo) fails here, not in merge.
+          if [[ ! "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            echo "::error::'${v}' is not a usable version (expected e.g. 1.0.0 or 1.0.0-rc.1)"
             exit 1
           fi
           echo "Resolved version ${v} (event=${EVENT_NAME}, ref=${REF_TYPE}/${REF_NAME}, versioned=${versioned})"
