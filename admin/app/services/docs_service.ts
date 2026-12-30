@@ -19,9 +19,10 @@ export class DocsService {
     'updates': 7,
     'fallback-hotspot': 8,
     'sync-vault': 9,
-    'faq': 10,
-    'about': 11,
-    'release-notes': 12,
+    'sites': 10,
+    'faq': 11,
+    'about': 12,
+    'release-notes': 13,
   }
 
   async getDocs() {

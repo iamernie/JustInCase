@@ -37,6 +37,10 @@ A sync job copies one folder from a source onto this device.
 
 Press **Run now** once to test a new job. The first run can take a long time for big folders.
 
+## A copy that feeds a Site
+
+A sync copy is an ordinary folder, so it can be the folder of a site (see **Sites**). When the site's files are produced somewhere else, for example published to a shared folder by a program on a home server, point a sync job at that folder and give the job a schedule. The site changes each time the job runs, and the folder on the device stays a plain copy you can also open with **File Browser**.
+
 ## Where your files are
 
 The Settings page is not where you open them. The copies are ordinary files in the **vault** folder of the device's storage, one folder per job. Open them with **File Browser** under **vault**. That folder is **read-only on purpose**: a change made there would be undone by the next sync.

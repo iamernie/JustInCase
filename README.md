@@ -46,7 +46,7 @@ Wikipedia, thousands of books, courses, offline maps, notes and data tools run o
 | Data tools | CyberChef | |
 | App catalog | Supply Depot | Add more self-hosted apps from the built-in catalog |
 | **Sync Vault** | Built in (JustInCase only) | Keeps an emergency copy on the device of folders that live elsewhere: SMB shares, Nextcloud (including folders shared with you), OneDrive, Dropbox, Google Drive. Sources are read-only to the app; jobs run on a schedule or with Run now; removed or replaced files stay 7 days under Recently removed with Restore. Settings > Sync Vault, with an in-app help page |
-| **Sites** | nginx, installed by the app (JustInCase only) | In development for 1.2.0: static sites served from folders on the device at /sites/<name>/, optional password per site, managed from Settings > Sites |
+| **Sites** | nginx, installed by the app (JustInCase only) | In the 1.2.0 release candidates: static sites served from folders on the device at /sites/<name>/ on port 8510, optional sign-in per site, managed from Settings > Sites; a Sync Vault copy can be the folder, so a site published elsewhere stays current on the device |
 | System benchmark | Built in | |
 | **AI assistant** | **Removed** | No Ollama, no Qdrant, no AI features anywhere in the interface |
 
@@ -60,7 +60,7 @@ Wikipedia, thousands of books, courses, offline maps, notes and data tools run o
 | Data placement | Wherever it lands | Optional second drive detected and used for all data and containers |
 | Auto-updater sidecar | Phones upstream releases | Ships in this repo's images; the Update page installs the releases this repo publishes and shows what is new in the offered version |
 | Sync Vault | Not available | Included (see What's inside) |
-| Sites | Not available | In development for 1.2.0 |
+| Sites | Not available | Included in the 1.2.0 release candidates |
 | File Browser | Original File Browser (archived upstream 2026-09) | FileBrowser Quantum, the maintained successor, same files folder and port |
 
 ## Hardware

@@ -2,8 +2,9 @@
 
 *JustInCase's own release notes. JustInCase is based on Project NOMAD v1.37.0 by Crosstalk Solutions; see the [upstream changelog](https://github.com/Crosstalk-Solutions/project-nomad/blob/main/admin/docs/release-notes.md) for its history.*
 
-## v1.2.0 (release candidate)
+## v1.2.0
 
+- Help pages: Sites has its own page (adding a site, keeping it up to date with a Sync Vault job, its sign-in and privacy), the Sync Vault page explains how a copy can feed a site, and the use-cases page adds notes and living documents kept on the device.
 - Fixes a start-up failure introduced in rc.5: the app failed to start after updating to that version and kept restarting. This release fixes it; a device stuck on rc.5 recovers once it has updated to this version.
 - Sites (new, Settings > Sites): serve static sites that live in folders on the device (a Sync Vault copy, or a folder you place in storage/sites) at http://<device>:8510/sites/<name>/, with an optional user name and password per site, a site list at /sites, home tiles for the sites you choose, and a Turn on button; the server is a small nginx the app installs when the first site is added; removing the server keeps the sites.
 - Excalidraw: now starts on the Raspberry Pi (the catalog pointed at an Intel-only image).

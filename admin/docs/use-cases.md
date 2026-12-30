@@ -165,6 +165,19 @@ Students and researchers can work without depending on university networks.
 
 ---
 
+## Notes and Living Documents
+
+Not everything worth keeping offline is a download. Notes, family records, a household handbook, a wiki a small team maintains: these change often and are read by people who should not have to learn a sync tool.
+
+**What you can do:**
+- Keep a notes program that publishes a website to a shared folder on your own server
+- Copy that folder to the device with a Sync Vault job on a schedule, so the device always has the latest version
+- Serve the copy with **Sites**, with its own sign-in, on any tablet or laptop on your network
+
+The site carries the date it was last built, so a reader on the device can tell how current it is.
+
+---
+
 ## Setting Up for Your Use Case
 
 ### Step 1: Identify Your Needs
