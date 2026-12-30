@@ -1,5 +1,5 @@
 /**
- * Sync Vault (JustInCase fork): rclone.conf text helpers and the log scrubber.
+ * Sync Vault (JustInCase): rclone.conf text helpers and the log scrubber.
  *
  * rclone.conf is INI-like: `[name]` section headers and `key = value` lines.
  * These functions work on the text only (the runner does the file IO and the

@@ -1,5 +1,5 @@
 /**
- * Sites (JustInCase fork): request validation for /api/system/sites/*.
+ * Sites (JustInCase): request validation for /api/system/sites/*.
  *
  * vine checks types, enums and lengths only. The slug, folder, user name and
  * password rules run again in SitesService (resolveSiteInput), whoever the

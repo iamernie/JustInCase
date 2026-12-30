@@ -1,7 +1,7 @@
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto'
 
 /**
- * Sites (JustInCase fork): Apache `$apr1$` MD5-crypt for nginx auth_basic files.
+ * Sites (JustInCase): Apache `$apr1$` MD5-crypt for nginx auth_basic files.
  *
  * nginx checks `$apr1$` itself (ngx_crypt.c), not through libc crypt(), so the
  * Alpine image's musl does not matter. This is the htpasswd default and matches

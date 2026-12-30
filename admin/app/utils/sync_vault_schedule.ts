@@ -1,7 +1,7 @@
 import type { SyncVaultScheduleFields } from '../../types/sync-vault.js'
 
 /**
- * Sync Vault (JustInCase fork): when a job runs next.
+ * Sync Vault (JustInCase): when a job runs next.
  *
  * Time zone assumption: "daily at HH:MM" means the device's local wall-clock
  * time (the container's TZ, as for the update window in update_window.ts). The

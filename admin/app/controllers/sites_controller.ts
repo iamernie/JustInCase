@@ -1,5 +1,5 @@
 /**
- * Sites (JustInCase fork): the nginx Sites server and its sites, for the
+ * Sites (JustInCase): the nginx Sites server and its sites, for the
  * settings page and the /sites page. Routes live in start/jic_sites_routes.ts
  * under /api/system/sites.
  *

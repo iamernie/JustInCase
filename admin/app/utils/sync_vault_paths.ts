@@ -1,7 +1,7 @@
 import { posix } from 'node:path'
 
 /**
- * Sync Vault (JustInCase fork): names, paths and run stamps.
+ * Sync Vault (JustInCase): names, paths and run stamps.
  *
  * Pure functions only (no fs). Paths inside the rclone container are POSIX, so
  * everything here uses `path.posix`. The validators return a plain-word error

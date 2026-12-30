@@ -1,5 +1,5 @@
 /**
- * Sync Vault (JustInCase fork): what one run does, start to finish, and the
+ * Sync Vault (JustInCase): what one run does, start to finish, and the
  * other steps the queue jobs take (prune, recovery when the worker starts).
  *
  * The BullMQ jobs in app/jobs/sync_vault_*_job.ts are thin wrappers around the

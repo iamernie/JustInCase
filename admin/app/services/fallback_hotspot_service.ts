@@ -1,5 +1,5 @@
 /**
- * Fallback Hotspot (JustInCase fork), server side.
+ * Fallback Hotspot (JustInCase), server side.
  *
  * Settings live in the KVStore (`fallbackHotspot.*`) and are written through, as one
  * complete object, to config.json in a directory shared with the host agent

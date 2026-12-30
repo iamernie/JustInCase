@@ -11,7 +11,7 @@ import {
 } from './sync_vault_paths.js'
 
 /**
- * Sync Vault (JustInCase fork): rclone argv builders.
+ * Sync Vault (JustInCase): rclone argv builders.
  *
  * Each builder returns an argv array (never a shell string) whose first element
  * is the rclone subcommand, followed by `--config /config/rclone.conf`. The

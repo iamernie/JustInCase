@@ -1,0 +1,6 @@
+JustInCase
+Copyright 2026 Ernie
+
+This product is based on Project NOMAD (https://github.com/Crosstalk-Solutions/project-nomad),
+Copyright 2024-2026 Crosstalk Solutions LLC, licensed under the Apache License, Version 2.0.
+JustInCase reworks it for the Raspberry Pi 4 and removes the AI stack; see README.md.

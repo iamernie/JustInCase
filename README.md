@@ -1,12 +1,11 @@
-> [!WARNING]
-> # :no_entry: PERSONAL FORK - NOT FOR PUBLIC USE
-> **Project JustInCase is a personal fork of [Project NOMAD](https://github.com/Crosstalk-Solutions/project-nomad), built for one specific Raspberry Pi 4 in one specific house.**
-> **It is not meant for anyone else to use.**
+> [!NOTE]
+> # :package: JustInCase: an offline knowledge box for a Raspberry Pi 4
+> **JustInCase** is the offline library and education suite of [Project NOMAD](https://github.com/Crosstalk-Solutions/project-nomad), rebuilt so it runs on a Raspberry Pi 4 with no internet and no AI in the product.
 >
-> - **No support. No issues. No warranty.** If it breaks, only its owner can fix it, on his own schedule.
-> - **Looking for an offline knowledge server?** Use [**Project NOMAD**](https://github.com/Crosstalk-Solutions/project-nomad) by [Crosstalk Solutions](https://github.com/Crosstalk-Solutions) instead. It is the real project, it supports far more hardware, and it is excellent.
-> - This fork exists because stock NOMAD does not run on a Pi 4 and its owner wanted no AI in the stack. That is the whole story.
-> - Not affiliated with or endorsed by Crosstalk Solutions or the Raspberry Pi Foundation.
+> - **Based on Project NOMAD** by [Crosstalk Solutions](https://github.com/Crosstalk-Solutions), Apache 2.0. The licence and the notice file carry the full credit.
+> - **Released because it might help someone else.** It was built for one Pi 4 in one house; support is best effort, and issues are welcome.
+> - **Not affiliated with or endorsed by** Crosstalk Solutions or the Raspberry Pi Foundation.
+> - **The product has no AI in it. The making of it does.** See the note on AI at the end of this page.
 
 ---
 
@@ -24,7 +23,7 @@
 
 # Project JustInCase
 
-**Project JustInCase** is an offline preparedness and knowledge server for the Raspberry Pi 4: the offline library and education suite of [Project NOMAD](https://github.com/Crosstalk-Solutions/project-nomad) by [Crosstalk Solutions](https://github.com/Crosstalk-Solutions), rebuilt for the Pi 4 with the AI assistant removed.
+**JustInCase** is an offline preparedness and knowledge server for the Raspberry Pi 4: the offline library and education suite of [Project NOMAD](https://github.com/Crosstalk-Solutions/project-nomad) by [Crosstalk Solutions](https://github.com/Crosstalk-Solutions), rebuilt for the Pi 4 with the AI assistant removed.
 
 Wikipedia, thousands of books, courses, offline maps, notes and data tools run on hardware you own. Internet is needed once, to download content. After that, everything runs offline.
 
@@ -38,9 +37,9 @@ Wikipedia, thousands of books, courses, offline maps, notes and data tools run o
 
 **The product has no AI in it. The making of it does.** JustInCase removes Project NOMAD's AI assistant because a Pi 4 cannot run it, and nothing in the running server talks to an AI service.
 
-The fork itself, though, is built with AI assistance. Its owner decides what gets built and how it should behave; an AI coding agent working under his direction, through his home automation agent Burt, writes much of the code, the tests and these documents. Every change goes through the test suite and the real device before it ships, and the owner uses the result himself, on his own hardware, for his own family. That is the review: real use, not a claim that every line was written by hand.
+JustInCase itself, though, is built with AI assistance. Its owner decides what gets built and how it should behave; an AI coding agent working under his direction, through his home automation agent Burt, writes much of the code, the tests and these documents. Every change goes through the test suite and the real device before it ships, and the owner uses the result himself, on his own hardware, for his own family. That is the review: real use, not a claim that every line was written by hand.
 
-Nothing from this fork goes upstream, and upstream was not involved.
+Nothing from JustInCase goes upstream, and upstream was not involved.
 
 ## What's inside
 

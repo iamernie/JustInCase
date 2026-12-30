@@ -1,5 +1,5 @@
 /**
- * Sync Vault (JustInCase fork): the rclone runner.
+ * Sync Vault (JustInCase): the rclone runner.
  *
  * Every rclone command runs in a throwaway container (create, start, wait, read
  * output, remove), the same pattern as BenchmarkService._runSysbenchCommand

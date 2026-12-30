@@ -1,5 +1,5 @@
 /**
- * Sites (JustInCase fork): the service layer. Site CRUD, the overview the
+ * Sites (JustInCase): the service layer. Site CRUD, the overview the
  * pages poll, the folder picker listing and "Turn on".
  *
  * Every change goes through SitesServer.apply (one lock, one transaction, the

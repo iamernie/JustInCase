@@ -1,7 +1,7 @@
 import { parseStamp } from './sync_vault_paths.js'
 
 /**
- * Sync Vault (JustInCase fork): which per-run trash folders have expired.
+ * Sync Vault (JustInCase): which per-run trash folders have expired.
  *
  * Trash folders are named by their run's start time (formatStamp), so expiry
  * goes by the name, not by file times: a trashed file keeps its original

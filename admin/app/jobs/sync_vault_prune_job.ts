@@ -6,7 +6,7 @@ import { pruneAllJobs } from '#services/sync_vault_run_flow'
 import { syncVaultContext } from '#jobs/sync_vault_run_job'
 
 /**
- * Sync Vault (JustInCase fork): nightly removal of trash folders older than
+ * Sync Vault (JustInCase): nightly removal of trash folders older than
  * the retention (7 days), for every job. No sync. Jobs with a queued or
  * running run are skipped; their run prunes at its end.
  */

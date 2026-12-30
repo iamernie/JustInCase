@@ -1,5 +1,5 @@
 /**
- * Fallback Hotspot (JustInCase fork): request validation for the settings API,
+ * Fallback Hotspot (JustInCase): request validation for the settings API,
  * plus the full-config check the service runs again before anything is stored.
  *
  * The rules mirror validate_config() in install/fallback-hotspot/jic-fallback-hotspot.py

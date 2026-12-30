@@ -1,5 +1,5 @@
 /**
- * Sites (JustInCase fork): the Supply Depot catalog row for the Sites server, a
+ * Sites (JustInCase): the Supply Depot catalog row for the Sites server, a
  * stock nginx that serves the owner's static folders under /sites/<slug>/.
  *
  * ServiceSeeder spreads this row into DEFAULT_SERVICES. The field list below is

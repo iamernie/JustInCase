@@ -1,5 +1,5 @@
 /**
- * Sites (JustInCase fork): the nginx Sites server. Render, validate, promote,
+ * Sites (JustInCase): the nginx Sites server. Render, validate, promote,
  * reload, port check, install, preinstall and the boot rebuild.
  *
  * Layout under storage/sites-server (never bound into a served path):

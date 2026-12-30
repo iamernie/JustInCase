@@ -17,7 +17,7 @@ import {
 } from '#services/sync_vault_run_flow'
 
 /**
- * Sync Vault (JustInCase fork): one sync run. A thin wrapper around
+ * Sync Vault (JustInCase): one sync run. A thin wrapper around
  * executeRun (sync_vault_run_flow.ts), which never throws, so a run never fails
  * in BullMQ terms: its outcome is in the sync_vault_runs row. Queue
  * concurrency is 1 (work.ts), so runs go one at a time.

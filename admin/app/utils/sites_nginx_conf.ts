@@ -7,7 +7,7 @@ import {
 } from './sites_paths.js'
 
 /**
- * Sites (JustInCase fork): the nginx config and htpasswd files, rendered from
+ * Sites (JustInCase): the nginx config and htpasswd files, rendered from
  * the `sites` rows. Pure: no fs, no clock, output sorted by slug so the same
  * rows always give the same bytes (the boot rebuild compares them with live).
  *

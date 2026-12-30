@@ -1,5 +1,5 @@
 /**
- * Sync Vault (JustInCase fork): request validation for /api/system/sync-vault/*.
+ * Sync Vault (JustInCase): request validation for /api/system/sync-vault/*.
  *
  * vine checks types, enums and lengths only. The per-kind rules (which fields a
  * Nextcloud, WebDAV or SMB source needs), slug and path rules, schedule pairs and

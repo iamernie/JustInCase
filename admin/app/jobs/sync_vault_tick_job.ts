@@ -4,7 +4,7 @@ import { computeNextRun, isDue } from '../utils/sync_vault_schedule.js'
 import type { SyncVaultDb, SyncVaultFinishInput } from '../services/sync_vault_service.js'
 
 /**
- * Sync Vault (JustInCase fork): every 15 minutes, queue the jobs that are due.
+ * Sync Vault (JustInCase): every 15 minutes, queue the jobs that are due.
  *
  * The Adonis logger, QueueService and the run job are imported lazily so the
  * spec can load selectDueJobs and queueDueJobs outside a booted app.

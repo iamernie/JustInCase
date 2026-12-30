@@ -1,5 +1,5 @@
 /**
- * Fallback Hotspot (JustInCase fork): settings, status and manual commands for the
+ * Fallback Hotspot (JustInCase): settings, status and manual commands for the
  * host agent. Routes live under /api/system/fallback-hotspot (start/routes.ts).
  *
  * Responses are `{ success, data | message }`. The PSK only leaves the server in

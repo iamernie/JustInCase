@@ -8,7 +8,7 @@ import {
 } from './sync_vault_paths.js'
 
 /**
- * Sites (JustInCase fork): names, folder rules, the folder picker listing and
+ * Sites (JustInCase): names, folder rules, the folder picker listing and
  * the per-site folder status.
  *
  * The validators are pure and return a plain-word message or null (the

@@ -188,3 +188,6 @@
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+Modifications for JustInCase (Raspberry Pi 4 support, no-AI product, arm64 images, the admin app
+additions): Copyright 2026 Ernie. Based on Project NOMAD, Copyright 2024-2026 Crosstalk Solutions LLC.

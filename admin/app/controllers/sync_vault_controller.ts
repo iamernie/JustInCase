@@ -1,5 +1,5 @@
 /**
- * Sync Vault (JustInCase fork): sources, jobs, runs and Recently removed for the
+ * Sync Vault (JustInCase): sources, jobs, runs and Recently removed for the
  * settings page. Routes live under /api/system/sync-vault (start/routes.ts).
  *
  * Responses are `{ success, data | message }`, as in fallback_hotspot_controller.ts.

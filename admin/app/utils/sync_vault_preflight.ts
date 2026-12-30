@@ -1,7 +1,7 @@
 import type { SyncVaultPreflightInput, SyncVaultPreflightResult } from '../../types/sync-vault.js'
 
 /**
- * Sync Vault (JustInCase fork): the checks made before a sync container starts,
+ * Sync Vault (JustInCase): the checks made before a sync container starts,
  * and the --max-delete value.
  *
  * Rules, in this order (the first that fails is reported):

@@ -1,5 +1,5 @@
 /**
- * Sync Vault (JustInCase fork): the service layer.
+ * Sync Vault (JustInCase): the service layer.
  *
  * Sources (remotes), jobs, runs, the overview the settings page polls, the
  * "Recently removed" listing and restore. No HTTP here: the controller (S6)
