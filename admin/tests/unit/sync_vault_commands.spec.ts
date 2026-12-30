@@ -9,11 +9,14 @@ import {
   buildSyncArgv,
   isLocalOnly,
   isValidBwlimit,
+  sourceRemotePath,
 } from '../../app/utils/sync_vault_commands.js'
 import type { SyncVaultCommandJob } from '../../types/sync-vault.js'
 
 const JOB: SyncVaultCommandJob = {
   section: 'jic_3',
+  kind: 'nextcloud',
+  share: null,
   source_path: 'Cabnet/Shared Docs',
   slug: 'cabnet',
   stamp: '2026-12-21T0315',
@@ -28,7 +31,7 @@ const CONF = ['--config', '/config/rclone.conf']
 
 test('preflight: size <section>:<path> --json', () => {
   assert.deepEqual(buildPreflightArgv(JOB), ['size', ...CONF, 'jic_3:Cabnet/Shared Docs', '--json'])
-  assert.deepEqual(buildPreflightArgv({ section: 'jic_3', source_path: '' }), [
+  assert.deepEqual(buildPreflightArgv({ section: 'jic_3', kind: 'webdav', share: null, source_path: '' }), [
     'size',
     ...CONF,
     'jic_3:',
@@ -79,6 +82,55 @@ test('post-size, prune and restore: exact argv', () => {
   )
 })
 
+// ── Source path (SMB share) ───────────────────────────────────────────────────
+
+test('sourceRemotePath: SMB puts the share first and never yields a bare section', () => {
+  const smb = { section: 'jic_1', kind: 'smb', share: 'Cabinet' }
+  assert.equal(sourceRemotePath({ ...smb, source_path: '' }), 'jic_1:Cabinet')
+  assert.equal(sourceRemotePath({ ...smb, source_path: 'Taxes' }), 'jic_1:Cabinet/Taxes')
+  assert.equal(sourceRemotePath({ ...smb, source_path: 'Taxes/2025' }), 'jic_1:Cabinet/Taxes/2025')
+  assert.throws(() => sourceRemotePath({ ...smb, share: null, source_path: '' }))
+  assert.throws(() => sourceRemotePath({ ...smb, share: null, source_path: 'Taxes' }))
+  assert.throws(() => sourceRemotePath({ ...smb, share: '', source_path: '' }))
+})
+
+test('sourceRemotePath: SMB folder naming the share (pre-fix rows) resolves to the share', () => {
+  const smb = { section: 'jic_1', kind: 'smb', share: 'Cabinet' }
+  assert.equal(sourceRemotePath({ ...smb, source_path: 'Cabinet' }), 'jic_1:Cabinet')
+  assert.equal(sourceRemotePath({ ...smb, source_path: 'cabinet' }), 'jic_1:Cabinet')
+  assert.equal(sourceRemotePath({ ...smb, source_path: 'CABINET' }), 'jic_1:Cabinet')
+  assert.equal(sourceRemotePath({ ...smb, source_path: 'Cabinet/Taxes' }), 'jic_1:Cabinet/Taxes')
+  assert.equal(sourceRemotePath({ ...smb, source_path: 'cabinet/Taxes/2025' }), 'jic_1:Cabinet/Taxes/2025')
+  assert.equal(sourceRemotePath({ ...smb, source_path: '/Cabinet' }), 'jic_1:Cabinet')
+  // Only a whole first segment matches: a longer name is a real subfolder.
+  assert.equal(sourceRemotePath({ ...smb, source_path: 'Cabinets' }), 'jic_1:Cabinet/Cabinets')
+  assert.equal(sourceRemotePath({ ...smb, source_path: 'Taxes/Cabinet' }), 'jic_1:Cabinet/Taxes/Cabinet')
+})
+
+test('sourceRemotePath: other kinds are <section>:<source_path> as before', () => {
+  for (const kind of ['nextcloud', 'webdav']) {
+    assert.equal(sourceRemotePath({ section: 'jic_3', kind, share: null, source_path: '' }), 'jic_3:')
+    assert.equal(
+      sourceRemotePath({ section: 'jic_3', kind, share: null, source_path: 'Shared/Family' }),
+      'jic_3:Shared/Family'
+    )
+    // A stray share value on a non-SMB row is ignored.
+    assert.equal(
+      sourceRemotePath({ section: 'jic_3', kind, share: 'X', source_path: 'Photos' }),
+      'jic_3:Photos'
+    )
+  }
+})
+
+test('preflight and sync use the share for SMB', () => {
+  const smbJob = { ...JOB, section: 'jic_1', kind: 'smb', share: 'Cabinet', source_path: '' }
+  assert.deepEqual(buildPreflightArgv(smbJob), ['size', ...CONF, 'jic_1:Cabinet', '--json'])
+  assert.equal(buildSyncArgv(smbJob)[3], 'jic_1:Cabinet')
+  assert.equal(buildSyncArgv({ ...smbJob, source_path: 'Taxes' })[3], 'jic_1:Cabinet/Taxes')
+  assert.throws(() => buildPreflightArgv({ ...smbJob, share: null }))
+  assert.throws(() => buildSyncArgv({ ...smbJob, share: null }))
+})
+
 // ── Direction ─────────────────────────────────────────────────────────────────
 
 test('direction is fixed: source is always the remote, destination always /vault/<slug>', () => {
@@ -117,7 +169,7 @@ test('builders refuse rows that could redirect a write or smuggle a flag', () =>
   for (const patch of bad) {
     assert.throws(() => buildSyncArgv({ ...JOB, ...patch }), JSON.stringify(patch))
   }
-  assert.throws(() => buildPreflightArgv({ section: 'jic_3', source_path: '..' }))
+  assert.throws(() => buildPreflightArgv({ section: 'jic_3', kind: 'webdav', share: null, source_path: '..' }))
   assert.throws(() => buildPostSizeArgv({ slug: '.trash' }))
   assert.throws(() => buildPruneArgv({ slug: 'cabnet', stamp: '..' }))
   assert.throws(() => buildPruneArgv({ slug: 'cabnet', stamp: '' }))

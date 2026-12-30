@@ -107,6 +107,10 @@ export type SyncVaultCommand = 'preflight' | 'sync' | 'post_size' | 'prune' | 'r
 export interface SyncVaultCommandJob {
   /** rclone section, always `jic_<remote id>`. */
   section: string
+  /** The remote's kind; 'smb' puts the share in front of source_path. */
+  kind: string
+  /** The remote's share (SMB only; required there). */
+  share: string | null
   source_path: string
   slug: string
   /** Run start time from formatStamp, YYYY-MM-DDTHHMM. */

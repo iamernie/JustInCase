@@ -248,6 +248,8 @@ export async function executeRun(deps: RunFlowDeps, ref: RunRef): Promise<RunFlo
       slug: job.slug,
       source_path: job.source_path,
       bwlimit: job.bwlimit,
+      remote_kind: remote.kind,
+      remote_share: remote.share,
     }
     const rRemote: SyncVaultRunnerRemote = { id: remote.id, rclone_section: remote.rclone_section }
 

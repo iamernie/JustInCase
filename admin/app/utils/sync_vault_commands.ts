@@ -16,7 +16,8 @@ import {
  * Each builder returns an argv array (never a shell string) whose first element
  * is the rclone subcommand, followed by `--config /config/rclone.conf`. The
  * builders take job fields, never a destination path: the source is always
- * `<section>:<source_path>` and every write lands under /vault/<slug>,
+ * `<section>:<source_path>` (SMB: `<section>:<share>/<source_path>`, with a
+ * first folder equal to the share dropped, see sourceRemotePath) and every write lands under /vault/<slug>,
  * /vault/.trash/<slug> or /vault/_restored/<slug>, so input cannot reverse the
  * direction or point a write elsewhere. Invalid input throws; a bad row is a
  * bug or tampering, not something to run anyway.
@@ -77,13 +78,45 @@ const trashDir = (slug: string, stamp: string) =>
 const restoredDir = (slug: string, stamp: string) =>
   `${VAULT_MOUNT}/${RESTORED_DIR_NAME}/${slug}/${stamp}`
 
-/** `size <section>:<source_path> --json` (network). */
+/**
+ * The rclone source for a job. rclone's SMB backend has no share option: the
+ * first path element is the share, and a bare `<section>:` is the whole server
+ * (every share). So for SMB the share always leads the path and a missing share
+ * throws. Every other kind is `<section>:<source_path>`.
+ *
+ * SMB jobs saved before assertSourcePathFitsRemote existed may hold the share
+ * name as the first folder (`Cabinet`, `Cabinet/Taxes`). When the first segment
+ * equals the share (case-insensitive, leading slashes ignored) it is dropped, so
+ * those rows resolve to `<section>:<share>[/rest]` instead of
+ * `<share>/<share>/...`. Any other first segment is kept as is.
+ */
+export function sourceRemotePath(input: {
+  section: string
+  kind: string
+  share: string | null
+  source_path: string
+}): string {
+  if (input.kind === 'smb') {
+    if (typeof input.share !== 'string' || input.share === '') {
+      throw new Error('Sync Vault: an SMB source has no share')
+    }
+    const segments = input.source_path.replace(/^\/+/, '').split('/')
+    if (segments[0].toLowerCase() === input.share.toLowerCase()) segments.shift()
+    const rest = segments.join('/')
+    return rest === ''
+      ? `${input.section}:${input.share}`
+      : `${input.section}:${input.share}/${rest}`
+  }
+  return `${input.section}:${input.source_path}`
+}
+
+/** `size <section>:<source_path> --json` (network; SMB: `<section>:<share>/<source_path>`). */
 export function buildPreflightArgv(
-  job: Pick<SyncVaultCommandJob, 'section' | 'source_path'>
+  job: Pick<SyncVaultCommandJob, 'section' | 'source_path' | 'kind' | 'share'>
 ): string[] {
   assertSection(job.section)
   assertSourcePath(job.source_path)
-  return [...head('size'), `${job.section}:${job.source_path}`, '--json']
+  return [...head('size'), sourceRemotePath(job), '--json']
 }
 
 /**
@@ -100,7 +133,7 @@ export function buildSyncArgv(job: SyncVaultCommandJob): string[] {
   assertPositiveInt(job.maxDelete, 'maxDelete')
   const argv = [
     ...head('sync'),
-    `${job.section}:${job.source_path}`,
+    sourceRemotePath(job),
     mirrorDir(job.slug),
     '--backup-dir',
     trashDir(job.slug, job.stamp),

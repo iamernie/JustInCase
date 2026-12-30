@@ -62,7 +62,14 @@ const MASTER_PATH = `${ROOT}/sync-vault/rclone.conf`
 const STAMP = '2026-12-21T1400'
 const STATS = '2026/12/21 14:00:30 INFO  :    1.200 GiB / 5.000 GiB, 24%, 3.000 MiB/s, ETA 22m'
 
-const JOB = { id: 4, slug: 'cabnet', source_path: 'Cabnet', bwlimit: null }
+const JOB = {
+  id: 4,
+  slug: 'cabnet',
+  source_path: 'Cabnet',
+  bwlimit: null,
+  remote_kind: 'nextcloud',
+  remote_share: null,
+}
 const REMOTE = { id: 2, rclone_section: 'jic_2' }
 
 function frame(type: 1 | 2, s: string): Buffer {
@@ -312,6 +319,8 @@ test('exit codes map to statuses', () => {
 const syncArgv = () =>
   buildSyncArgv({
     section: 'jic_2',
+    kind: 'nextcloud',
+    share: null,
     source_path: 'Cabnet',
     slug: 'cabnet',
     stamp: STAMP,

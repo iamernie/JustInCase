@@ -556,6 +556,65 @@ test('jobs: validation errors name the field and nothing is created', async () =
   }
 })
 
+test('jobs: an SMB folder that repeats the share name is refused on create and on update', async () => {
+  const h = harness()
+  const shareMessage = 'The share is already set on the server. Enter only folders inside it.'
+  const refusedForShare = async (p: Promise<unknown>) => {
+    await rejectsWith(p, 'invalid', 'source_path')
+    await assert.rejects(p, (err: unknown) => (err as Error).message === shareMessage)
+  }
+  try {
+    const smb = await h.service.createRemote({
+      name: 'NAS',
+      kind: 'smb',
+      host: 'nas.local',
+      share: 'Cabinet',
+      username: 'someone',
+      password: PASSWORD,
+    })
+    const cloud = await h.service.createRemote(NEXTCLOUD)
+    const base = { ...JOB, remote_id: smb.id }
+
+    // Create: the share name as the first segment, any case, alone or nested.
+    for (const sourcePath of ['Cabinet', 'cabinet', 'CABINET/Taxes']) {
+      await refusedForShare(h.service.createJob({ ...base, source_path: sourcePath }))
+    }
+    assert.equal(h.db.jobs.size, 0)
+
+    // Empty (the whole share), a folder inside it, and a look-alike name are fine.
+    const whole = await h.service.createJob({ ...base, source_path: '' })
+    assert.equal(whole.source_path, '')
+    const taxes = await h.service.createJob({
+      ...base,
+      name: 'Taxes',
+      slug: 'taxes',
+      source_path: 'Taxes',
+    })
+    await h.service.createJob({ ...base, name: 'Other', slug: 'other', source_path: 'Cabinets' })
+
+    // Other kinds keep accepting a first segment that happens to match.
+    const onCloud = await h.service.createJob({
+      ...base,
+      name: 'Cloud',
+      slug: 'cloud',
+      remote_id: cloud.id,
+      source_path: 'Cabinet',
+    })
+
+    // Update: same remote, new path.
+    await refusedForShare(h.service.updateJob(taxes.id, { source_path: 'cabinet/Taxes' }))
+    assert.equal(h.db.jobs.get(taxes.id)?.source_path, 'Taxes')
+    // Update: moving a job onto the SMB source with a path that repeats the share.
+    await refusedForShare(h.service.updateJob(onCloud.id, { remote_id: smb.id }))
+    assert.equal(h.db.jobs.get(onCloud.id)?.remote_id, cloud.id)
+    // Update with a good path goes through.
+    const moved = await h.service.updateJob(taxes.id, { source_path: 'Taxes/2025' })
+    assert.equal(moved.source_path, 'Taxes/2025')
+  } finally {
+    h.cleanup()
+  }
+})
+
 test('jobs: next_run_at per schedule; folders created 0755; edit recomputes only on schedule change', async () => {
   const h = harness()
   try {

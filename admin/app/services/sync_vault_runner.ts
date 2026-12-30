@@ -47,6 +47,7 @@ import {
   buildRestoreArgv,
   buildSyncArgv,
   isLocalOnly,
+  sourceRemotePath,
 } from '../utils/sync_vault_commands.js'
 import {
   extractSection,
@@ -185,8 +186,17 @@ export interface SyncVaultRunnerDeps {
 
 // ── Inputs and results ────────────────────────────────────────────────────────
 
-export type SyncVaultRunnerJob = Pick<SyncVaultJob, 'id' | 'slug' | 'source_path' | 'bwlimit'>
+/**
+ * The job fields a run needs, plus its remote's kind and share: for SMB the
+ * share leads the rclone path (see sourceRemotePath).
+ */
+export type SyncVaultRunnerJob = Pick<SyncVaultJob, 'id' | 'slug' | 'source_path' | 'bwlimit'> & {
+  remote_kind: string
+  remote_share: string | null
+}
 export type SyncVaultRunnerRemote = Pick<SyncVaultRemote, 'id' | 'rclone_section'>
+/** testRemote also needs kind and share: an SMB test lists the share, not the server. */
+export type SyncVaultTestRemote = Pick<SyncVaultRemote, 'id' | 'rclone_section' | 'kind' | 'share'>
 
 export interface SyncVaultSyncInput {
   runId: number
@@ -844,7 +854,12 @@ export class SyncVaultRunner {
   ): Promise<SyncVaultSizeResult> {
     const section = this.sectionOf(remote)
     if (!section) return { ...MISSING_SETTINGS, count: null, bytes: null }
-    const argv = buildPreflightArgv({ section, source_path: job.source_path })
+    const argv = buildPreflightArgv({
+      section,
+      kind: job.remote_kind,
+      share: job.remote_share,
+      source_path: job.source_path,
+    })
     const key = this.opKey('preflight', job.id)
     const out = await this.runNetworked(
       key,
@@ -864,6 +879,8 @@ export class SyncVaultRunner {
     if (!section) return { ...MISSING_SETTINGS, stats: null, token: 'unchanged' }
     const argv = buildSyncArgv({
       section,
+      kind: run.job.remote_kind,
+      share: run.job.remote_share,
       source_path: run.job.source_path,
       slug: run.job.slug,
       stamp: run.stamp,
@@ -1053,14 +1070,24 @@ export class SyncVaultRunner {
 
   /**
    * Connection test: `rclone lsf <section>: --max-depth 1` with a 60 s timeout,
-   * through the same per-run config (and token write-back) as a sync. The
-   * preflight is not reused because `size` walks the whole tree.
+   * through the same per-run config (and token write-back) as a sync. For SMB
+   * the target is `<section>:<share>`, so a wrong share name fails the test
+   * instead of passing against the server's share list; an SMB source without a
+   * share counts as missing settings. The preflight is not reused because
+   * `size` walks the whole tree.
    */
-  async testRemote(remote: SyncVaultRunnerRemote): Promise<SyncVaultTestOutput> {
+  async testRemote(remote: SyncVaultTestRemote): Promise<SyncVaultTestOutput> {
     const section = this.sectionOf(remote)
     const none = { exitCode: -1, stdout: '', stderr: '', missing: true, timedOut: false }
     if (!section) return none
-    const argv = ['lsf', '--config', RCLONE_CONFIG_PATH, `${section}:`, '--max-depth', '1']
+    if (remote.kind === 'smb' && !remote.share) return none
+    const target = sourceRemotePath({
+      section,
+      kind: remote.kind,
+      share: remote.share,
+      source_path: '',
+    })
+    const argv = ['lsf', '--config', RCLONE_CONFIG_PATH, target, '--max-depth', '1']
     const out = await this.runNetworked(
       this.opKey('test', remote.id),
       section,

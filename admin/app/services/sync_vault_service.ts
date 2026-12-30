@@ -390,7 +390,9 @@ export interface SyncVaultServiceFs {
 /** The runner methods this service calls (SyncVaultRunner fits). */
 export interface SyncVaultServiceRunner {
   configCommand(argv: string[]): Promise<SyncVaultCommandOutput>
-  testRemote(remote: Pick<SyncVaultRemote, 'id' | 'rclone_section'>): Promise<SyncVaultTestOutput>
+  testRemote(
+    remote: Pick<SyncVaultRemote, 'id' | 'rclone_section' | 'kind' | 'share'>
+  ): Promise<SyncVaultTestOutput>
   restore(
     job: Pick<SyncVaultJob, 'id' | 'slug'>,
     stamp: string,
@@ -1091,6 +1093,26 @@ export function validateJobInput(
   }
 }
 
+export const SMB_SHARE_IN_PATH_MESSAGE =
+  'The share is already set on the server. Enter only folders inside it.'
+
+/**
+ * For an SMB source the share is already the root of the job's path (see
+ * sourceRemotePath), so a source_path that starts with the share name would
+ * point at <share>/<share>/... Refused with a SyncVaultError on source_path.
+ * Other kinds, and an empty path, pass.
+ */
+export function assertSourcePathFitsRemote(
+  remote: Pick<SyncVaultRemoteRow, 'kind' | 'share'>,
+  sourcePath: string
+): void {
+  if (remote.kind !== 'smb' || !remote.share || sourcePath === '') return
+  const first = sourcePath.split('/')[0]
+  if (first.toLowerCase() === remote.share.toLowerCase()) {
+    throw new SyncVaultError('invalid', SMB_SHARE_IN_PATH_MESSAGE, 'source_path')
+  }
+}
+
 // ── The service ───────────────────────────────────────────────────────────────
 
 export class SyncVaultService {
@@ -1266,10 +1288,18 @@ export class SyncVaultService {
     })
   }
 
-  /** `rclone lsf <section>: --max-depth 1` (60 s). Updates the source's auth state. */
+  /**
+   * `rclone lsf <section>: --max-depth 1` (SMB: `<section>:<share>`) (60 s).
+   * Updates the source's auth state.
+   */
   async testRemote(id: number): Promise<SyncVaultTestResult> {
     const row = await this.requireRemote(id)
-    const out = await this.runner.testRemote({ id: row.id, rclone_section: row.rclone_section })
+    const out = await this.runner.testRemote({
+      id: row.id,
+      rclone_section: row.rclone_section,
+      kind: row.kind,
+      share: row.share,
+    })
     let ok = false
     let message: string
     let auth: SyncVaultAuthState = 'error'
@@ -1461,7 +1491,8 @@ export class SyncVaultService {
   /** Validate, compute next_run_at, create /vault/<slug> (0755) and the logs folder. */
   async createJob(input: SyncVaultJobInput): Promise<SyncVaultJob> {
     const fields = validateJobInput(input, null)
-    await this.requireRemote(fields.remote_id, 'remote_id')
+    const remote = await this.requireRemote(fields.remote_id, 'remote_id')
+    assertSourcePathFitsRemote(remote, fields.source_path)
     if (await this.db.findJobBySlug(fields.slug)) {
       throw new SyncVaultError(
         'invalid',
@@ -1486,7 +1517,11 @@ export class SyncVaultService {
   async updateJob(id: number, input: SyncVaultJobInput): Promise<SyncVaultJob> {
     const row = await this.requireJob(id)
     const fields = validateJobInput(input, row)
-    if (fields.remote_id !== row.remote_id) await this.requireRemote(fields.remote_id, 'remote_id')
+    const remote =
+      fields.remote_id !== row.remote_id
+        ? await this.requireRemote(fields.remote_id, 'remote_id')
+        : await this.db.findRemote(fields.remote_id)
+    if (remote) assertSourcePathFitsRemote(remote, fields.source_path)
     const scheduleChanged =
       fields.schedule_kind !== row.schedule_kind ||
       fields.schedule_hours !== row.schedule_hours ||

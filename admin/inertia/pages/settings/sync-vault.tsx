@@ -1361,8 +1361,16 @@ export default function SyncVaultPage() {
         />
         <Input
           name="sv-job-path"
-          label="Folder on the source"
-          helpText="Leave empty to copy everything, or name a folder, for example Photos or Shared/Family."
+          label={
+            remotes.find((r) => r.id === jobForm.remote_id)?.kind === 'smb'
+              ? 'Folder inside the share'
+              : 'Folder on the source'
+          }
+          helpText={
+            remotes.find((r) => r.id === jobForm.remote_id)?.kind === 'smb'
+              ? 'Leave empty for the whole share, or name a folder inside it, for example Taxes.'
+              : 'Leave empty to copy everything, or name a folder, for example Photos or Shared/Family.'
+          }
           value={jobForm.source_path}
           autoComplete="off"
           spellCheck={false}

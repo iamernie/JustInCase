@@ -14,7 +14,7 @@ Enter the **server address** (for example https://cloud.example.com), your **use
 
 ### Windows share (SMB)
 
-Enter the **server** (a host name or an IP address such as 192.168.1.20), the **share** name, your **user name** and password. The domain is only needed on some office networks.
+Enter the **server** (a host name or an IP address such as 192.168.1.20), the **share** name, your **user name** and password. The domain is only needed on some office networks. In a sync job for this source, the folder is a folder inside the share (do not type the share name again), and leaving it empty copies the whole share.
 
 ### OneDrive, Dropbox and Google Drive
 
