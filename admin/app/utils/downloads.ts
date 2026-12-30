@@ -9,6 +9,7 @@ import { createWriteStream } from 'fs'
 import { rename } from 'fs/promises'
 import path from 'path'
 import logger from '@adonisjs/core/services/logger'
+import { ssrfSafeRequestOptions } from '../validators/common.js'
 import {
   checkDownloadedSize,
   DOWNLOAD_FREE_SPACE_HEADROOM_BYTES,
@@ -56,8 +57,26 @@ export class InsufficientDiskSpaceError extends Error {
 // dumps.wikimedia.org, which returns HTTP 403 for a default `axios/x` (or empty)
 // User-Agent per Wikimedia's UA policy. Identify ourselves descriptively so
 // those downloads succeed.
-const DOWNLOAD_HEADERS: Record<string, string> = {
-  'User-Agent': 'JustInCase/1.0',
+//
+// Official release images identify as `ProjectNOMAD/1.0`. Any other build (a fork
+// or a source build) identifies as `ProjectNOMAD-Unofficial/1.0`, so upstreams
+// such as openFDA, Kiwix and Wikimedia can tell official traffic from fork
+// traffic, and a fork never speaks for the official project by accident. The
+// official signal is the app key CI bakes into release images (Dockerfile,
+// build-primary-image.yml). Keep the official string exactly as it is: upstreams
+// identify NOMAD traffic by it. Forks: please do not change the unofficial string
+// to the official one; "Project NOMAD" is a registered trademark (see FAQ.md).
+export const OFFICIAL_USER_AGENT = 'ProjectNOMAD/1.0 (+https://projectnomad.us)'
+export const UNOFFICIAL_USER_AGENT =
+  'ProjectNOMAD-Unofficial/1.0 (+https://github.com/Crosstalk-Solutions/project-nomad)'
+
+// JustInCase (modified 2026-12-29): upstream's FAQ asks a fork to identify itself
+// by its own project name, so a build without the app key (always the case for
+// this fork, whose CI bakes no key) sends this string instead.
+export const FORK_USER_AGENT = 'JustInCase/1.0'
+
+export function nomadUserAgent(): string {
+  return process.env.CREATOR_PACKS_APP_KEY ? OFFICIAL_USER_AGENT : FORK_USER_AGENT
 }
 
 /**
@@ -94,7 +113,7 @@ export async function doResumableDownload({
   }
 
   // Merge default headers with any caller-supplied headers (e.g. Creator Packs' Authorization)
-  const headers: Record<string, string> = { ...DOWNLOAD_HEADERS, ...requestHeaders }
+  const headers: Record<string, string> = { 'User-Agent': nomadUserAgent(), ...requestHeaders }
 
   // Get file info with HEAD request first. Gated sources (Creator Packs) require
   // the auth header on the HEAD too, or the probe 401s before the GET is reached.
@@ -104,6 +123,9 @@ export async function doResumableDownload({
       signal,
       timeout,
       headers,
+      // Every connection and redirect hop is re-checked: a URL that passed the up-front guard
+      // must not be able to redirect (or DNS-rebind) to loopback or cloud metadata
+      ...ssrfSafeRequestOptions,
     })
   } catch (error: any) {
     // A 401/403 from a gated source is not a network problem and the raw axios
@@ -140,9 +162,12 @@ export async function doResumableDownload({
     }
   }
 
-  // If final file already exists at correct size, return early (idempotent)
+  // Already complete: skip the transfer but still run onComplete so the caller can repair its record.
   const finalFileStats = await getFileStatsIfExists(filepath)
   if (finalFileStats && Number(finalFileStats.size) === totalBytes && totalBytes > 0 && !forceNew) {
+    if (onComplete) {
+      await onComplete(url, filepath, { alreadyComplete: true })
+    }
     return filepath
   }
 
@@ -150,7 +175,7 @@ export async function doResumableDownload({
   if (startByte === totalBytes && totalBytes > 0 && !forceNew) {
     await rename(tempPath, filepath)
     if (onComplete) {
-      await onComplete(url, filepath)
+      await onComplete(url, filepath, { alreadyComplete: false })
     }
     return filepath
   }
@@ -201,6 +226,7 @@ export async function doResumableDownload({
       headers,
       signal,
       timeout,
+      ...ssrfSafeRequestOptions,
     })
 
   let response = await fetchStream(headers)
@@ -340,7 +366,7 @@ export async function doResumableDownload({
         })
       }
       if (onComplete) {
-        await onComplete(url, filepath)
+        await onComplete(url, filepath, { alreadyComplete: false })
       }
       resolve(filepath)
     })

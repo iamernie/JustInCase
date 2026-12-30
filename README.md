@@ -17,7 +17,7 @@
 **Offline by design. Ready for anything.**
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Base: Project NOMAD v1.35.3](https://img.shields.io/badge/base-Project%20NOMAD%20v1.35.3-052B1E)](https://github.com/Crosstalk-Solutions/project-nomad)
+[![Base: Project NOMAD v1.37.0](https://img.shields.io/badge/base-Project%20NOMAD%20v1.37.0-052B1E)](https://github.com/Crosstalk-Solutions/project-nomad)
 [![Target: Raspberry Pi 4](https://img.shields.io/badge/target-Raspberry%20Pi%204%20(arm64)-D71949)](#hardware)
 
 </div>
@@ -88,6 +88,6 @@ This pulls the current images and recreates the containers. Your data, content a
 
 ## License and attribution
 
-JustInCase inherits [Apache-2.0](LICENSE) from upstream. It is based on [Project NOMAD](https://github.com/Crosstalk-Solutions/project-nomad) v1.35.3 by Crosstalk Solutions; the upstream code remains in this repository with minimal fork changes so future upstream fixes stay easy to merge.
+JustInCase inherits [Apache-2.0](LICENSE) from upstream. It is based on [Project NOMAD](https://github.com/Crosstalk-Solutions/project-nomad) v1.37.0 by Crosstalk Solutions; the upstream code remains in this repository with minimal fork changes so future upstream fixes stay easy to merge.
 
 Project JustInCase is an independent project, not affiliated with or endorsed by Crosstalk Solutions or the Raspberry Pi Foundation. The shield emblem's circuit-board motif references single-board computing without reproducing the Raspberry Pi logo.

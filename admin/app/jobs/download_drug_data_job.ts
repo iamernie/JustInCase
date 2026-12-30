@@ -1,9 +1,23 @@
-import { Job } from 'bullmq'
-import { access, mkdir, constants } from 'node:fs/promises'
+import { Job, UnrecoverableError } from 'bullmq'
+import { access, mkdir, readdir, rm, constants } from 'node:fs/promises'
+import { join } from 'node:path'
 import logger from '@adonisjs/core/services/logger'
 import { QueueService } from '#services/queue_service'
-import { doResumableDownload } from '../utils/downloads.js'
-import { parseDrugLabelManifest, partZipPath, manifestBytesTotal } from '../../util/drug_labels.js'
+import {
+  doResumableDownload,
+  GatedContentAuthError,
+  InsufficientDiskSpaceError,
+} from '../utils/downloads.js'
+import {
+  DRUG_MIRROR_MANIFEST_PATH,
+  DRUG_MIRROR_PREFIX,
+  manifestBytesTotal,
+  parseDrugLabelManifest,
+  partZipPath,
+  resolveMirrorManifest,
+} from '../../util/drug_labels.js'
+import { getEntitlementWorkerBase } from '../utils/hosted_content_auth.js'
+import env from '#start/env'
 import type {
   DownloadDrugDataJobParams,
   DrugLabelManifest,
@@ -12,8 +26,82 @@ import type {
 } from '../../types/drug_reference.js'
 
 /** Where all part zips are staged on the bind-mounted storage volume. */
-export const STORAGE_BASE = '/app/storage/drug-data'
+export const STORAGE_BASE = join(process.cwd(), 'storage', 'drug-data')
 const MANIFEST_URL = 'https://api.fda.gov/download.json'
+
+/**
+ * download.open.fda.gov rate-limits NOMAD's download traffic as a whole, not just
+ * per box (#1779), so a box can see 429s it did nothing to cause. No pacing on one
+ * box can guarantee a clean run; what it can do is wait the limit out politely
+ * instead of failing, and not add load while it waits.
+ *
+ * - Retries wait 11 minutes (openFDA documents "wait at least 10 minutes" after a
+ *   429). Twelve attempts give each part about two hours to get through.
+ * - The next part waits 2 minutes after a downloaded part (a HEAD and a GET) and
+ *   1 minute after one already on disk (just the HEAD), so one box never bursts.
+ * - The downloads card says openFDA is busy while a part waits on a 429 retry
+ *   (download_service.ts), rather than a bare "Waiting...".
+ */
+const DOWNLOAD_RETRY = {
+  attempts: 12,
+  backoff: { type: 'fixed' as const, delay: 11 * 60_000 },
+}
+/** The mirror has no openFDA-style limit to wait out, so retry like other downloads (RunDownloadJob). */
+const MIRROR_RETRY = {
+  attempts: 10,
+  backoff: { type: 'exponential' as const, delay: 30_000 },
+}
+const PART_PACING_MS = 2 * 60_000
+const SKIPPED_PART_PACING_MS = 60_000
+
+/**
+ * Project NOMAD's openFDA mirror. Official builds download the bulk files from
+ * Project NOMAD's own copy instead of download.open.fda.gov, so NOMAD installs no
+ * longer add load to openFDA. The entitlement Worker copies each new export once
+ * and serves it behind the same app key as Creator Packs, so only
+ * official release builds use it, and they use ONLY the mirror: there is no
+ * fallback to openFDA if it is down (a failure is retried like any download, and
+ * the mirror is monitored). A build without the key (a fork or a source build)
+ * uses openFDA directly with the pacing above. The mirror manifest has the same
+ * shape as openFDA's download.json.
+ */
+const MIRROR_MANIFEST_TIMEOUT_MS = 15_000
+const MIRROR_AUTH_MESSAGE =
+  "Project NOMAD's drug data server rejected this install's credentials. " +
+  'Update NOMAD to the latest official release, then try again.'
+
+function drugMirror(): { base: string; headers: Record<string, string> } | null {
+  const appKey = env.get('CREATOR_PACKS_APP_KEY')
+  if (!appKey) return null
+  return { base: getEntitlementWorkerBase(), headers: { Authorization: `Bearer ${appKey}` } }
+}
+
+/** The app key goes only to URLs under the mirror path on the Worker. */
+function mirrorHeadersFor(url: string): Record<string, string> | undefined {
+  const mirror = drugMirror()
+  if (!mirror || !url.startsWith(mirror.base + DRUG_MIRROR_PREFIX)) return undefined
+  return mirror.headers
+}
+
+/** GET a JSON document; network-level failures become the plain "No internet" message. */
+async function fetchJsonOrExplainOffline(url: string, init?: RequestInit): Promise<unknown> {
+  try {
+    const resp = await fetch(url, init)
+    if (!resp.ok) throw new Error(`HTTP ${resp.status} from ${url}`, { cause: resp.status })
+    return await resp.json()
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    if (
+      msg.includes('ENOTFOUND') ||
+      msg.includes('ECONNREFUSED') ||
+      msg.includes('ECONNRESET') ||
+      msg.includes('fetch failed')
+    ) {
+      throw new Error(`No internet — connect to download FDA drug data. (${msg})`)
+    }
+    throw err
+  }
+}
 
 /**
  * Phase A — Download (network-only failure domain).
@@ -44,10 +132,12 @@ export class DownloadDrugDataJob {
   // ─── Public API ────────────────────────────────────────────────────────────
 
   /**
-   * Dispatch the initial download (pass 0). Idempotent on the deterministic
-   * jobId. A finished/failed prior job under that id is cleared first so the
-   * "Download FDA data" button can always restart (resume is handled at the
-   * file level by doResumableDownload).
+   * Dispatch the initial download (pass 0). A no-op while any part is in flight:
+   * parts after the first run under auto-generated ids, so the whole queue is
+   * checked, not only the deterministic jobId. Finished and failed prior jobs are
+   * cleared first so the "Download FDA data" button can always restart (resume is
+   * handled at the file level by doResumableDownload) and an old failure can't
+   * resurface on the downloads card after a newer run succeeds.
    *
    * @param autoChain - dispatch the ingest phase after the last part. Default true.
    * @param resourceMeta - install-state identity when the install came through a
@@ -58,12 +148,14 @@ export class DownloadDrugDataJob {
     const queueService = QueueService.getInstance()
     const queue = queueService.getQueue(this.queue)
 
+    const inFlight = (await queue.getJobs(['active', 'waiting', 'delayed'])).find(Boolean)
+    if (inFlight) {
+      return { job: inFlight, created: false, message: 'Drug data download already running' }
+    }
+
+    await queue.clean(0, 0, 'failed')
     const existing = await queue.getJob(this.jobId)
     if (existing) {
-      const state = await existing.getState()
-      if (state === 'active' || state === 'waiting' || state === 'delayed') {
-        return { job: existing, created: false, message: 'Drug data download already running' }
-      }
       try {
         await existing.remove()
       } catch {
@@ -77,8 +169,7 @@ export class DownloadDrugDataJob {
         { autoChain, resourceMeta } satisfies DownloadDrugDataJobParams,
         {
           jobId: this.jobId,
-          attempts: 3,
-          backoff: { type: 'exponential', delay: 5000 },
+          ...(drugMirror() ? MIRROR_RETRY : DOWNLOAD_RETRY),
           removeOnComplete: { count: 5 },
           removeOnFail: { count: 5 },
         }
@@ -128,17 +219,24 @@ export class DownloadDrugDataJob {
       })
       await job.updateProgress(0)
 
-      logger.info('[DownloadDrugDataJob] Fetching manifest from api.fda.gov/download.json')
+      logger.info('[DownloadDrugDataJob] Fetching the drug label manifest')
       manifest = await this.fetchManifest()
       logger.info(
         `[DownloadDrugDataJob] Manifest: export_date=${manifest.export_date} ` +
           `total_records=${manifest.total_records} parts=${manifest.partitions.length}`
       )
+      // A partial from another export has the same name, and resuming it would splice two
+      // exports into a corrupt zip. A retry of this job on the same export keeps its partial.
+      if (params.manifest?.export_date !== manifest.export_date) {
+        await this.discardPartials()
+      }
     } else {
       manifest = params.manifest
     }
 
-    const totalParts = params.totalParts ?? manifest.partitions.length
+    // `||`, not `??`: pass 0 stores totalParts 0 before fetching the manifest, and a
+    // retry after a failed fetch reads that 0 back.
+    const totalParts = params.totalParts || manifest.partitions.length
 
     if (partIndex >= totalParts) {
       logger.warn(
@@ -182,12 +280,18 @@ export class DownloadDrugDataJob {
     const manifestTotalBytes = manifestBytesTotal(manifest)
 
     logger.info(`[DownloadDrugDataJob] ${partition.file} → ${zipPath}`)
+    const mirrorHeaders = mirrorHeadersFor(partition.file)
     let partBytes = 0
+    let alreadyOnDisk = false
     await doResumableDownload({
       url: partition.file,
       filepath: zipPath,
+      requestHeaders: mirrorHeaders,
       timeout: 300_000, // 5-minute per-chunk timeout
       allowedMimeTypes: [], // skip MIME check — zip content-type varies across CDNs
+      onComplete: async (_url, _filepath, { alreadyComplete }) => {
+        alreadyOnDisk = alreadyComplete
+      },
       onProgress: (progress) => {
         partBytes = progress.downloadedBytes
         const downloadFraction = progress.downloadedBytes / (progress.totalBytes || 1)
@@ -209,6 +313,16 @@ export class DownloadDrugDataJob {
           .catch(() => {})
         void job.updateData({ ...job.data, bytesDownloaded: progress.downloadedBytes }).catch(() => {})
       },
+    }).catch((error) => {
+      // Retrying won't free space: fail now with the reason instead of waiting out two hours.
+      if (error instanceof InsufficientDiskSpaceError || error?.code === 'ENOSPC') {
+        throw new UnrecoverableError(error.message)
+      }
+      // The mirror rejecting our key is permanent. A 403 from openFDA is not ours to judge: retry it.
+      if (mirrorHeaders && error instanceof GatedContentAuthError) {
+        throw new UnrecoverableError(MIRROR_AUTH_MESSAGE)
+      }
+      throw error
     })
     logger.info(`[DownloadDrugDataJob] Download complete: ${zipPath} (${partBytes} bytes)`)
 
@@ -237,8 +351,10 @@ export class DownloadDrugDataJob {
       }
 
       await queue.add(DownloadDrugDataJob.key, continuationParams, {
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 5000 },
+        ...(mirrorHeaders ? MIRROR_RETRY : DOWNLOAD_RETRY),
+        // Stay under openFDA's request limit (see PART_PACING_MS). Our own mirror
+        // needs no pacing.
+        delay: mirrorHeaders ? 0 : alreadyOnDisk ? SKIPPED_PART_PACING_MS : PART_PACING_MS,
         removeOnComplete: { count: 5 },
         removeOnFail: { count: 5 },
       })
@@ -284,12 +400,18 @@ export class DownloadDrugDataJob {
         await mkdir(STORAGE_BASE, { recursive: true })
       } catch (mkdirErr) {
         await job.updateData({ ...job.data, phase: 'failed' })
-        throw new Error(
+        throw new UnrecoverableError(
           `Storage drive not available: cannot write to ${STORAGE_BASE} (${
             mkdirErr instanceof Error ? mkdirErr.message : String(mkdirErr)
           })`
         )
       }
+    }
+  }
+
+  private async discardPartials(): Promise<void> {
+    for (const name of await readdir(STORAGE_BASE)) {
+      if (name.endsWith('.tmp')) await rm(join(STORAGE_BASE, name), { force: true })
     }
   }
 
@@ -305,26 +427,36 @@ export class DownloadDrugDataJob {
    * offline-error translation.
    */
   static async fetchManifest(): Promise<DrugLabelManifest> {
-    let json: unknown
-    try {
-      const resp = await fetch(MANIFEST_URL)
-      if (!resp.ok) {
-        throw new Error(`HTTP ${resp.status} from ${MANIFEST_URL}`)
-      }
-      json = await resp.json()
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      if (
-        msg.includes('ENOTFOUND') ||
-        msg.includes('ECONNREFUSED') ||
-        msg.includes('ECONNRESET') ||
-        msg.includes('fetch failed')
-      ) {
-        throw new Error(`No internet — connect to download FDA drug data. (${msg})`)
-      }
-      throw err
+    const mirror = drugMirror()
+    if (mirror) {
+      const manifest = await DownloadDrugDataJob.fetchMirrorManifest(mirror)
+      logger.info(
+        `[DownloadDrugDataJob] Using the Project NOMAD openFDA mirror (export_date=${manifest.export_date})`
+      )
+      return manifest
     }
-    return parseDrugLabelManifest(json)
+    return { ...(await DownloadDrugDataJob.fetchOpenFdaManifest()), source: 'openfda' }
+  }
+
+  private static async fetchMirrorManifest(mirror: {
+    base: string
+    headers: Record<string, string>
+  }): Promise<DrugLabelManifest> {
+    const url = mirror.base + DRUG_MIRROR_MANIFEST_PATH
+    const json = await fetchJsonOrExplainOffline(url, {
+      headers: mirror.headers,
+      signal: AbortSignal.timeout(MIRROR_MANIFEST_TIMEOUT_MS),
+    }).catch((error) => {
+      if (error?.cause === 401 || error?.cause === 403) {
+        throw new UnrecoverableError(MIRROR_AUTH_MESSAGE)
+      }
+      throw error
+    })
+    return resolveMirrorManifest(parseDrugLabelManifest(json), mirror.base)
+  }
+
+  private static async fetchOpenFdaManifest(): Promise<DrugLabelManifest> {
+    return parseDrugLabelManifest(await fetchJsonOrExplainOffline(MANIFEST_URL))
   }
 
   private async writeDownloadState(

@@ -1,6 +1,6 @@
 # Release Notes
 
-*JustInCase's own release notes. JustInCase is based on Project NOMAD v1.35.3 by Crosstalk Solutions; see the [upstream changelog](https://github.com/Crosstalk-Solutions/project-nomad/blob/main/admin/docs/release-notes.md) for its history.*
+*JustInCase's own release notes. JustInCase is based on Project NOMAD v1.37.0 by Crosstalk Solutions; see the [upstream changelog](https://github.com/Crosstalk-Solutions/project-nomad/blob/main/admin/docs/release-notes.md) for its history.*
 
 ## v1.1.0 (2026-12-21)
 
