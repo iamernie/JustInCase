@@ -19,6 +19,7 @@ import { SitesService } from '../../app/services/sites_service.js'
 import { renderBundle } from '../../app/utils/sites_nginx_conf.js'
 import type { SitesPathsFs } from '../../app/utils/sites_paths.js'
 import type { SiteRow } from '../../types/sites.js'
+import { JIC_SITES_SERVER_ROW } from '../../database/seeders/jic_sites_catalog.js'
 
 // ── Fakes ─────────────────────────────────────────────────────────────────────
 
@@ -576,4 +577,35 @@ test('service: create, slug taken, views never carry the hash, delete keeps noth
   const overview = await service.overview()
   assert.deepEqual(overview.sites, [])
   assert.equal(overview.server.state, 'not_installed')
+})
+
+test('service: the first site installs from the catalog row; a port conflict lands in last_error', async () => {
+  const catalogRow: SitesServiceRow = {
+    installed: JIC_SITES_SERVER_ROW.installed,
+    installation_status: JIC_SITES_SERVER_ROW.installation_status,
+    container_config: JIC_SITES_SERVER_ROW.container_config,
+  }
+  const site = { title: 'Joplin', slug: 'joplin', root: 'vault' as const, folder: 'joplin' }
+  const make = (s: ReturnType<typeof setup>) =>
+    new SitesService({
+      server: s.server,
+      db: s.db,
+      fs: noFs,
+      root: ROOT,
+      logger: { warn: () => undefined },
+      hash: () => HASH,
+    })
+
+  const ok = setup({ serviceRow: catalogRow })
+  await make(ok).createSite(site)
+  assert.deepEqual(ok.docker.calls, ['preflight justincase_sites_server'], 'normal curated install flow')
+  const portCheck = ok.docker.specs.find((sp) => sp.name.includes('_portcheck_'))!
+  assert.match(portCheck.Cmd.join(' '), /\[:\.\]8510 /, 'the catalog port is checked')
+
+  const taken = setup({ serviceRow: catalogRow })
+  taken.docker.conflicts = [{ port: 8510, usedBy: 'justincase_other' }]
+  const view = await make(taken).createSite(site)
+  assert.equal(view.slug, 'joplin', 'the site is still saved')
+  assert.deepEqual(taken.docker.calls, [], 'no install after a port conflict')
+  assert.match((await stateJson(taken.fs)).last_error, /Port 8510 is already used by justincase_other/)
 })

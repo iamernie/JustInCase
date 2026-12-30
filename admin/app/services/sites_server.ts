@@ -105,7 +105,6 @@ export class SitesLock {
           prev.then(() => true),
           new Promise<boolean>((resolve) => {
             timer = setTimeout(() => resolve(false), waitMs)
-            timer.unref?.()
           }),
         ])
       : await prev.then(() => true)

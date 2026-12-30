@@ -32,6 +32,7 @@ import { withLogRotation } from '../utils/log_rotation.js'
 import { withKiwixThemeEnv } from '../utils/kiwix_theme.js'
 import { resolveAiBackend } from './ai_backend_service.js'
 import { remoteHost } from '../utils/remote_models.js'
+import { runSitesServerPreinstall } from './sites_server.js' // JustInCase (modified 2026-12-30): Sites server preinstall hook
 
 // Written by install_nomad.sh with the host AMD GPU's gfx target.
 const AMD_GFX_MARKER_PATH = '/app/storage/.nomad-amd-gfx'
@@ -778,6 +779,7 @@ export class DockerService {
           `Pre-install actions for MeshCore Web completed successfully.`
         )
       }
+      if (service.service_name === SERVICE_NAMES.SITES_SERVER) await runSitesServerPreinstall(this) // JustInCase (modified 2026-12-30): writes and checks the Sites config before first start
 
       // GPU-aware configuration for Ollama
       let finalImage = service.container_image
