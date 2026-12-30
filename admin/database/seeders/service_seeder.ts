@@ -8,7 +8,7 @@ import {
   mergeContainerConfigPreservingHostPorts,
   mergeUiLocationPreservingHostPort,
 } from '../../app/utils/service_catalog_merge.js'
-import { JIC_SITES_SERVER_ROW } from './jic_sites_catalog.js' // JustInCase (modified 2026-12-30): Sites server catalog row lives in jic_sites_catalog.ts
+import { JIC_SITES_SERVER_ROW } from '../../app/utils/jic_sites_catalog.js' // JustInCase (modified 2026-12-30): Sites server catalog row lives in jic_sites_catalog.ts
 
 type ServiceSeedRecord = Omit<
   ModelAttributes<Service>,

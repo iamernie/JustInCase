@@ -19,7 +19,7 @@ import { SitesService } from '../../app/services/sites_service.js'
 import { renderBundle } from '../../app/utils/sites_nginx_conf.js'
 import type { SitesPathsFs } from '../../app/utils/sites_paths.js'
 import type { SiteRow } from '../../types/sites.js'
-import { JIC_SITES_SERVER_ROW } from '../../database/seeders/jic_sites_catalog.js'
+import { JIC_SITES_SERVER_ROW } from '../../app/utils/jic_sites_catalog.js'
 
 // ── Fakes ─────────────────────────────────────────────────────────────────────
 

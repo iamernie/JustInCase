@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { JIC_SITES_SERVER_ROW, JIC_SITES_STORAGE_ROOT } from '../../database/seeders/jic_sites_catalog.js'
+import { JIC_SITES_SERVER_ROW, JIC_SITES_STORAGE_ROOT } from '../../app/utils/jic_sites_catalog.js'
 import { SERVICE_NAMES } from '../../constants/service_names.js'
 import { SITES_DEFAULT_PORT, portFromConfig } from '../../app/services/sites_server.js'
 import {

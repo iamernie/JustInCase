@@ -4,6 +4,7 @@
 
 ## v1.2.0 (release candidate)
 
+- Fixes a start-up failure introduced in rc.5: the app failed to start after updating to that version and kept restarting. This release fixes it; a device stuck on rc.5 recovers once it has updated to this version.
 - Sites (new, Settings > Sites): serve static sites that live in folders on the device (a Sync Vault copy, or a folder you place in storage/sites) at http://<device>:8510/sites/<name>/, with an optional user name and password per site, a site list at /sites, home tiles for the sites you choose, and a Turn on button; the server is a small nginx the app installs when the first site is added; removing the server keeps the sites.
 - Excalidraw: now starts on the Raspberry Pi (the catalog pointed at an Intel-only image).
 - Sync Vault: keep an emergency copy of folders that live elsewhere (Nextcloud including folders shared with you, SMB shares, OneDrive, Dropbox, Google Drive) on the device. Sources are read-only to the app; jobs run on a schedule or with Run now; removed or replaced files stay for 7 days under "Recently removed" with Restore. Settings > Sync Vault, with an in-app help page.
