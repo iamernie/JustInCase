@@ -61,6 +61,7 @@ export default defineConfig({
     () => import('#providers/version_check_provider'),
     () => import('#providers/gpu_passthrough_remediation_provider'),
     () => import('#providers/drug_install_row_provider'),
+    () => import('#providers/jic_sites_provider'), // JustInCase (modified 2026-12-30): Sites config rebuild at boot
   ],
 
   /*

@@ -110,6 +110,7 @@ import {
   updateSyncVaultJobValidator,
   updateSyncVaultRemoteValidator,
 } from '#validators/syncVault'
+import '#start/jic_sites_routes' // JustInCase (modified 2026-12-30): every Sites page and API route
 
 transmit.registerRoutes()
 

@@ -20,4 +20,5 @@ export const SERVICE_NAMES = {
   VAULTWARDEN: 'justincase_vaultwarden',
   JELLYFIN: 'justincase_jellyfin',
   TRANSLATE: 'justincase_translate',
+  SITES_SERVER: 'justincase_sites_server', // JustInCase (modified 2026-12-30): Sites static web server (nginx)
 }
