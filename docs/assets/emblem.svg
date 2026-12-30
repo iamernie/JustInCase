@@ -1,0 +1,59 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="720" viewBox="0 0 720 720" version="1.1" id="svg41">
+  <defs id="defs41" />
+  <g transform="translate(60 42) scale(1)" id="g41">
+    <path d="M300 18 L558 116 Q557 452 300 624 Q43 452 42 116 Z" fill="#10233E" stroke="#D8EEFF" stroke-width="23" stroke-linejoin="round" id="path1" />
+    <path d="M112 205 213 106 256 146 307 78 478 207 390 145 370 166 317 117 300 153 283 141 215 194 226 157Z" fill="#399CE8" id="path2" />
+    <path d="M116 176 l-22 37 h13 l-20 26 h17 l-17 28 h22 v20 h14 v-20 h22 l-17-28 h17 l-20-26 h13Z" fill="#D8EEFF" id="path3" />
+    <path d="M472 176 l-22 37 h13 l-20 26 h17 l-17 28 h22 v20 h14 v-20 h22 l-17-28 h17 l-20-26 h13Z" fill="#D8EEFF" id="path4" />
+    <g transform="translate(46 33) scale(.84)" id="g40">
+      <rect x="137" y="246" width="326" height="207" rx="24" fill="#10233E" stroke="#D8EEFF" stroke-width="13" id="rect4" />
+      <g fill="#D8EEFF" id="g22">
+        <rect x="183" y="264" width="10" height="14" rx="1" id="rect5" />
+        <rect x="198" y="264" width="10" height="14" rx="1" id="rect6" />
+        <rect x="213" y="264" width="10" height="14" rx="1" id="rect7" />
+        <rect x="228" y="264" width="10" height="14" rx="1" id="rect8" />
+        <rect x="243" y="264" width="10" height="14" rx="1" id="rect9" />
+        <rect x="258" y="264" width="10" height="14" rx="1" id="rect10" />
+        <rect x="273" y="264" width="10" height="14" rx="1" id="rect11" />
+        <rect x="288" y="264" width="10" height="14" rx="1" id="rect12" />
+        <rect x="303" y="264" width="10" height="14" rx="1" id="rect13" />
+        <rect x="318" y="264" width="10" height="14" rx="1" id="rect14" />
+        <rect x="333" y="264" width="10" height="14" rx="1" id="rect15" />
+        <rect x="348" y="264" width="10" height="14" rx="1" id="rect16" />
+        <rect x="363" y="264" width="10" height="14" rx="1" id="rect17" />
+        <rect x="378" y="264" width="10" height="14" rx="1" id="rect18" />
+        <rect x="393" y="264" width="10" height="14" rx="1" id="rect19" />
+        <rect x="408" y="264" width="10" height="14" rx="1" id="rect20" />
+        <rect x="423" y="264" width="10" height="14" rx="1" id="rect21" />
+        <rect x="178" y="287" width="243" height="7" id="rect22" />
+      </g>
+      <circle cx="157" cy="266" r="11" fill="#10233E" stroke="#D8EEFF" stroke-width="10" id="circle22" />
+      <circle cx="443" cy="266" r="11" fill="#10233E" stroke="#D8EEFF" stroke-width="10" id="circle23" />
+      <circle cx="157" cy="435" r="11" fill="#10233E" stroke="#D8EEFF" stroke-width="10" id="circle24" />
+      <circle cx="443" cy="435" r="11" fill="#10233E" stroke="#D8EEFF" stroke-width="10" id="circle25" />
+      <g stroke="#D8EEFF" stroke-width="7" fill="none" stroke-linejoin="round" id="g29">
+        <path d="M165 376 188 376 218 346 238 346 M165 405 200 405 229 376 238 376 M362 346H384L408 322H426 M362 376H390L415 400H435" id="path25" />
+        <circle cx="221" cy="341" r="8" fill="#10233E" id="circle26" />
+        <circle cx="231" cy="374" r="8" fill="#10233E" id="circle27" />
+        <circle cx="409" cy="322" r="8" fill="#10233E" id="circle28" />
+        <circle cx="415" cy="400" r="8" fill="#10233E" id="circle29" />
+      </g>
+      <rect x="244" y="325" width="112" height="89" rx="5" fill="#399CE8" id="rect29" />
+      <path d="M256 315v11 M256 414v11" stroke="#D8EEFF" stroke-width="8" id="path29" />
+      <path d="M278 315v11 M278 414v11" stroke="#D8EEFF" stroke-width="8" id="path30" />
+      <path d="M300 315v11 M300 414v11" stroke="#D8EEFF" stroke-width="8" id="path31" />
+      <path d="M322 315v11 M322 414v11" stroke="#D8EEFF" stroke-width="8" id="path32" />
+      <path d="M344 315v11 M344 414v11" stroke="#D8EEFF" stroke-width="8" id="path33" />
+      <path d="M234 339h10 M356 339h10" stroke="#D8EEFF" stroke-width="8" id="path34" />
+      <path d="M234 359h10 M356 359h10" stroke="#D8EEFF" stroke-width="8" id="path35" />
+      <path d="M234 380h10 M356 380h10" stroke="#D8EEFF" stroke-width="8" id="path36" />
+      <path d="M234 400h10 M356 400h10" stroke="#D8EEFF" stroke-width="8" id="path37" />
+      <rect x="437" y="298" width="55" height="51" rx="4" fill="#D8EEFF" id="rect37" />
+      <rect x="437" y="366" width="55" height="51" rx="4" fill="#D8EEFF" id="rect38" />
+      <rect x="262" y="439" width="73" height="23" rx="5" fill="#D8EEFF" id="rect39" />
+      <rect x="274" y="445" width="49" height="11" rx="3" fill="#10233E" id="rect40" />
+    </g>
+    <path d="M300 474 348 562 300 537 252 562Z" fill="#D71949" stroke-linejoin="round" id="path40" />
+  </g>
+</svg>

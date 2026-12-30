@@ -19,6 +19,8 @@
 [![Base: Project NOMAD v1.37.0](https://img.shields.io/badge/base-Project%20NOMAD%20v1.37.0-052B1E)](https://github.com/Crosstalk-Solutions/project-nomad)
 [![Target: Raspberry Pi 4](https://img.shields.io/badge/target-Raspberry%20Pi%204%20(arm64)-D71949)](#hardware)
 
+**[Read the manual](https://iamernie.github.io/JustInCase/)**
+
 </div>
 
 # Project JustInCase
@@ -79,17 +81,15 @@ Nothing from JustInCase goes upstream, and upstream was not involved.
 
 ## Install
 
-1. Put this repository on the Pi (it is private: clone with your credentials or copy the `install/` directory over).
-2. Log Docker into the image registry: `sudo docker login ghcr.io` (or make the two image packages public).
-3. Attach the data drive unmounted, then run the installer from inside the repo's install directory:
+1. Put this installer on the Pi. Either clone this repository and run the installer from its `install/` directory, or run the one-command installer, which downloads the installer and runs it (the images are public, so no registry login is needed):
 
 ```bash
-cd install && sudo bash install_nomad.sh
+curl -fsSL https://raw.githubusercontent.com/iamernie/JustInCase/main/install/install_nomad.sh | sudo bash
 ```
 
-The installer checks that it is on a Pi 4 with a 64-bit OS, installs Docker, offers to mount any unmounted additional drive and move all data and container storage onto it, offers a menu of optional Pi preparation steps (headless memory split, zram swap, RAM-backed system logs, full update and firmware, and the RetroFlag safe-shutdown power button), writes the compose file with generated secrets, and starts the stack.
+2. Attach the data drive unmounted, then run the installer (from inside the repo's install directory: `cd install && sudo bash install_nomad.sh`). The installer checks that it is on a Pi 4 with a 64-bit OS, installs Docker, offers to mount any unmounted additional drive and move all data and container storage onto it, offers a menu of optional Pi preparation steps (headless memory split, zram swap, RAM-backed system logs, full update and firmware, and the RetroFlag safe-shutdown power button), writes the compose file with generated secrets, and starts the stack.
 
-4. Reboot once if the installer queued any reboot-required changes, open `http://<pi-address>:<port>` and load content from the library screens.
+3. Reboot once if the installer queued any reboot-required changes, open `http://<pi-address>:<port>` and load content from the library screens.
 
 ## Updating
 

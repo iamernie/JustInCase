@@ -1,0 +1,65 @@
+site_name: JustInCase manual
+site_url: https://iamernie.github.io/JustInCase/
+site_description: "Documentation for JustInCase, an offline knowledge server for the Raspberry Pi 4: install it, load content, use the Sync Vault and Sites, keep it updated."
+repo_url: https://github.com/iamernie/JustInCase
+repo_name: iamernie/JustInCase
+edit_uri: ""
+use_directory_urls: true
+docs_dir: docs
+
+theme:
+  name: material
+  # The repository link is a plain link. The stock partial asks the GitHub
+  # API for stars and forks from the reader's browser; this one does not.
+  custom_dir: overrides
+  # No remote fonts: the system font stack is used.
+  font: false
+  language: en
+  logo: assets/emblem.svg
+  favicon: assets/favicon.png
+  features:
+    - navigation.top
+    - navigation.footer
+    - search.highlight
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+plugins:
+  - search
+
+markdown_extensions:
+  - tables
+  - fenced_code
+  - admonition
+  - attr_list
+  - toc:
+      permalink: true
+
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - What can you do with it: use-cases.md
+  - Supply Depot apps: supply-depot-apps.md
+  - Drug reference: drug-reference.md
+  - Community add-ons: community-add-ons.md
+  - Sync Vault: sync-vault.md
+  - Sites: sites.md
+  - Fallback Hotspot: fallback-hotspot.md
+  - Keeping it updated: updates.md
+  - FAQ: faq.md
+  - API reference: api-reference.md
+  - About: about.md
+  - Release notes: release-notes.md
+
+extra:
+  generator: false
