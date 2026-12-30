@@ -42,8 +42,11 @@ Wikipedia, thousands of books, courses, offline maps, notes and data tools run o
 | Education (courses and lessons) | Kolibri | |
 | Offline maps | Protomaps (OpenStreetMap) | |
 | Notes | FlatNotes | |
+| File manager | FileBrowser Quantum | Port 8410. The login stays on purpose (it can rename and delete real files); change the default password in its own interface |
 | Data tools | CyberChef | |
 | App catalog | Supply Depot | Add more self-hosted apps from the built-in catalog |
+| **Sync Vault** | Built in (JustInCase only) | Keeps an emergency copy on the device of folders that live elsewhere: SMB shares, Nextcloud (including folders shared with you), OneDrive, Dropbox, Google Drive. Sources are read-only to the app; jobs run on a schedule or with Run now; removed or replaced files stay 7 days under Recently removed with Restore. Settings > Sync Vault, with an in-app help page |
+| **Sites** | nginx, installed by the app (JustInCase only) | In development for 1.2.0: static sites served from folders on the device at /sites/<name>/, optional password per site, managed from Settings > Sites |
 | System benchmark | Built in | |
 | **AI assistant** | **Removed** | No Ollama, no Qdrant, no AI features anywhere in the interface |
 
@@ -55,7 +58,10 @@ Wikipedia, thousands of books, courses, offline maps, notes and data tools run o
 | AI assistant | Optional (Ollama + Qdrant) | Removed |
 | Installer | Downloads from the internet, x86-only warning | Runs fully from this repo, Pi-only (aarch64) checks |
 | Data placement | Wherever it lands | Optional second drive detected and used for all data and containers |
-| Auto-updater sidecar | Phones upstream releases | Removed (pin your image tags, update on your schedule) |
+| Auto-updater sidecar | Phones upstream releases | Ships in this repo's images; the Update page installs the releases this repo publishes and shows what is new in the offered version |
+| Sync Vault | Not available | Included (see What's inside) |
+| Sites | Not available | In development for 1.2.0 |
+| File Browser | Original File Browser (archived upstream 2026-09) | FileBrowser Quantum, the maintained successor, same files folder and port |
 
 ## Hardware
 
@@ -80,11 +86,15 @@ The installer checks that it is on a Pi 4 with a 64-bit OS, installs Docker, off
 
 ## Updating
 
+In the app: Settings > Update. It offers the newest published release, shows what is new in it, pulls the image and recreates the containers. Your data, content and settings are untouched.
+
+On the Pi by hand, the same pull and recreate:
+
 ```bash
-sudo bash /opt/justincase/update.sh
+sudo bash /opt/justincase/update_nomad.sh
 ```
 
-This pulls the current images and recreates the containers. Your data, content and settings are untouched.
+Release candidates are marked early access; the final release of a version follows the device test.
 
 ## License and attribution
 
