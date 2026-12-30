@@ -34,6 +34,14 @@ Wikipedia, thousands of books, courses, offline maps, notes and data tools run o
 - **Stock Project NOMAD cannot run on a Pi at all.** Upstream publishes x86 (amd64) images only. JustInCase builds arm64 images of the admin app and its helpers from the upstream project's own Dockerfiles and keeps them updated through this repository's CI.
 - **An SD card cannot survive a database.** MySQL, Redis, Docker and the content library all write constantly. JustInCase's installer finds a spare drive (like the SSD in a RetroFlag NESPi cartridge bay), mounts it, and puts the entire data tree and Docker's storage on it, keeping the SD card for boot only.
 
+## A note on AI
+
+**The product has no AI in it. The making of it does.** JustInCase removes Project NOMAD's AI assistant because a Pi 4 cannot run it, and nothing in the running server talks to an AI service.
+
+The fork itself, though, is built with AI assistance. Its owner decides what gets built and how it should behave; an AI coding agent working under his direction, through his home automation agent Burt, writes much of the code, the tests and these documents. Every change goes through the test suite and the real device before it ships, and the owner uses the result himself, on his own hardware, for his own family. That is the review: real use, not a claim that every line was written by hand.
+
+Nothing from this fork goes upstream, and upstream was not involved.
+
 ## What's inside
 
 | Capability | Powered by | Notes |
