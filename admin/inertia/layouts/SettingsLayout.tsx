@@ -13,6 +13,7 @@ import {
   IconSettings,
   IconWand,
   IconWifi,
+  IconWorldWww, // JustInCase (modified 2026-12-30): Sites nav icon
   IconZoom
 } from '@tabler/icons-react'
 import { usePage } from '@inertiajs/react'
@@ -57,6 +58,7 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
     },
     { name: 'Fallback Hotspot', href: '/settings/fallback-hotspot', icon: IconWifi, current: false },
     { name: 'Sync Vault', href: '/settings/sync-vault', icon: IconFolder, current: false },
+    { name: 'Sites', href: '/settings/sites', icon: IconWorldWww, current: false }, // JustInCase (modified 2026-12-30): Sites settings page
     { name: 'System', href: '/settings/system', icon: IconSettings, current: false },
     { name: 'Advanced', href: '/settings/advanced', icon: IconAdjustments, current: false },
     { name: 'API Reference', href: '/reference', icon: IconCode, current: false },

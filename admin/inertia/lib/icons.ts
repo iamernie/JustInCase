@@ -28,6 +28,7 @@ import {
   IconInfoCircle,
   IconLogs,
   IconMap,
+  IconWorldWww, // JustInCase (modified 2026-12-30): icon for the Sites tile
   IconMenu2,
   IconMoon,
   IconMovie,
@@ -108,6 +109,7 @@ export const icons = {
   IconLibrary,
   IconLogs,
   IconMap,
+  IconWorldWww, // JustInCase (modified 2026-12-30): icon for the Sites tile
   IconMenu2,
   IconMoon,
   IconMovie,

@@ -29,6 +29,7 @@ import StyledModal from '~/components/StyledModal'
 import { IconPlus, IconPencil, IconTrash, IconExternalLink } from '@tabler/icons-react'
 import { useState } from 'react'
 import { linkTileColor } from '../../constants/link_tile_colors'
+import { useSiteHomeTiles } from '~/hooks/useSites' // JustInCase (modified 2026-12-30): per-site home tiles
 
 // Maps is a Core Capability (display_order: 4)
 const MAPS_ITEM = {
@@ -245,6 +246,7 @@ export default function Home(props: {
 
   // Add Maps as a Core Capability
   items.push(MAPS_ITEM)
+  items.push(...useSiteHomeTiles()) // JustInCase (modified 2026-12-30): per-site home tiles, called on every render so the hook order stays stable
 
   // Add the offline medical-reference tiles only once the FDA drug dataset is
   // installed (or installing) via the curated Medicine tier. Both tiles read the
