@@ -8,6 +8,7 @@ import {
   mergeContainerConfigPreservingHostPorts,
   mergeUiLocationPreservingHostPort,
 } from '../../app/utils/service_catalog_merge.js'
+import { JIC_SITES_SERVER_ROW } from './jic_sites_catalog.js' // JustInCase (modified 2026-12-30): Sites server catalog row lives in jic_sites_catalog.ts
 
 type ServiceSeedRecord = Omit<
   ModelAttributes<Service>,
@@ -379,7 +380,7 @@ export default class ServiceSeeder extends BaseSeeder {
       display_order: 24,
       description: 'Virtual whiteboard for sketching hand-drawn-style diagrams — works fully offline',
       icon: 'IconPencil',
-      container_image: 'excalidraw/excalidraw:sha-4bfc5bb',
+      container_image: 'excalidraw/excalidraw:latest', // JustInCase (modified 2026-12-30): sha-4bfc5bb is amd64-only; latest is the multi-arch tag (arm64)
       source_repo: 'https://github.com/excalidraw/excalidraw',
       container_command: null,
       container_config: JSON.stringify({
@@ -600,6 +601,7 @@ export default class ServiceSeeder extends BaseSeeder {
       // are about 45-140 MB per language on disk.
       metadata: JSON.stringify({ minMemoryMB: 1536, minDiskMB: 1024 }),
     },
+    { ...JIC_SITES_SERVER_ROW }, // JustInCase (modified 2026-12-30): Sites server catalog row lives in jic_sites_catalog.ts
   ]
 
   async run() {
