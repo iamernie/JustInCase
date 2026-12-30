@@ -2,6 +2,13 @@
 
 *JustInCase's own release notes. JustInCase is based on Project NOMAD v1.37.0 by Crosstalk Solutions; see the [upstream changelog](https://github.com/Crosstalk-Solutions/project-nomad/blob/main/admin/docs/release-notes.md) for its history.*
 
+## v1.2.0 (release candidate)
+
+- Sync Vault: keep an emergency copy of folders that live elsewhere (Nextcloud including folders shared with you, SMB shares, OneDrive, Dropbox, Google Drive) on the device. Sources are read-only to the app; jobs run on a schedule or with Run now; removed or replaced files stay for 7 days under "Recently removed" with Restore. Settings > Sync Vault, with an in-app help page.
+- Supply Depot: File Browser is replaced by FileBrowser Quantum (same files folder and port; first login admin / justincase, change it in the interface).
+- Update page: when an update is available, the page shows what's new in the offered version.
+- Upstream sync to Project NOMAD v1.37.0 (from v1.35.3): the upstream security fixes (download URL guards, cross-site Command Center write refusal, IPv6 transition addresses rejected, wider custom-app mount blocks), the Kiwix download URL fix, Information Library search across all installed books and dark mode, Maps pin layers with export and import, Drug Reference partial-name search and openFDA rate pacing, Translate loading its engine offline when the model index is unavailable, the container restarting itself if the app or the queue worker dies, and download progress visible from any page.
+
 ## v1.1.0 (2026-12-21)
 
 - Fallback Hotspot: when the wired connection loses internet, the device turns its own WiFi into a WPA2 access point so phones and laptops can keep using JustInCase; it stops and rejoin the house WiFi once the wired internet is stable again.
